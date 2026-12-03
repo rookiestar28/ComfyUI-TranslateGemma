@@ -1,10 +1,14 @@
 import { expect, test } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
+import { frontendVersionPolicy } from "../frontend/frontend_version_policy.mjs";
 
 const NODE_NAME = "TranslateGemma";
 const VUE_SETTING = "Comfy.VueNodes.Enabled";
 const FRONTEND_VERSION = process.env.COMFYUI_TEST_FRONTEND_VERSION;
+const FRONTEND_POLICY = frontendVersionPolicy(FRONTEND_VERSION);
+const TOKEN_WIDGET_KEY = "max_new_tokens";
+const TOKEN_WIDGET_LABEL = "max_new_tokens (0 = auto)";
 const ARTIFACT_DIR = path.resolve("output", "playwright", "tg065");
 const VISIBLE_WIDGETS = [
 	"text",
@@ -112,7 +116,10 @@ async function inspectNode(page) {
 			(item) => item.type === "TranslateGemma"
 		);
 		if (!node) throw new Error("Evidence node is unavailable.");
+		const tokenWidget = node.widgets.find((widget) => widget.name === "max_new_tokens");
 		return {
+			id: String(node.id),
+			tokenCanvasRowVisible: tokenWidget && node.isWidgetRowVisible?.(tokenWidget),
 			advanced: node.widgets.filter((widget) => widget.advanced).map((widget) => widget.name),
 			visible: node.widgets
 				.filter((widget) => node.isWidgetVisible(widget))
@@ -121,6 +128,14 @@ async function inspectNode(page) {
 			serialized: node.serialize().widgets_values,
 		};
 	});
+}
+
+function vueTokenInput(page, nodeId) {
+	const node = page.getByTestId(`node-body-${nodeId}`);
+	if (FRONTEND_POLICY.vueNumericInput === "resolved-label") {
+		return node.getByLabel(TOKEN_WIDGET_LABEL, { exact: true }).and(node.locator("input"));
+	}
+	return node.getByLabel(TOKEN_WIDGET_KEY, { exact: true }).locator("input");
 }
 
 async function assertEvidenceSafe(page) {
@@ -282,21 +297,12 @@ for (const renderer of [
 			await screenshotEvidenceNode(page, `${renderer.slug}-default-visible.png`, renderer.vue);
 
 			if (renderer.vue) {
-				const nodeId = await page.evaluate(() =>
-					String(
-						globalThis.comfyAPI.app.app.graph._nodes.find(
-							(item) => item.type === "TranslateGemma"
-						).id
-					)
-				);
-				const node = page.locator(`[data-testid="node-body-${nodeId}"]`);
 				const advancedButton = page.getByTestId("advanced-inputs-button");
 				await expect(advancedButton).toBeHidden();
-				const tokenControl = node.getByLabel("max_new_tokens", { exact: true });
-				await expect(tokenControl).toBeVisible();
-				await tokenControl.click();
-				const tokenInput = tokenControl.locator("input");
+				const tokenInput = vueTokenInput(page, initial.id);
+				await expect(tokenInput).toBeVisible();
 				await expect(tokenInput).toBeEditable();
+				await tokenInput.click();
 				await tokenInput.fill("640");
 				await tokenInput.blur();
 			} else {
@@ -317,11 +323,14 @@ for (const renderer of [
 			await addWidgetLink(page);
 			await assertLinkOperable(page);
 			const afterLink = await inspectNode(page);
-			expect(afterLink.visible).toContain("max_new_tokens");
 			expect(afterLink.serialized[9]).toBe(640);
-			if (renderer.vue) {
-				const linkedVisible = page.getByLabel("max_new_tokens", { exact: true });
-				await expect(linkedVisible).toBeVisible();
+			if (FRONTEND_POLICY.linkedWidget === "connection-suppressed") {
+				expect(afterLink.visible).not.toContain(TOKEN_WIDGET_KEY);
+				expect(afterLink.tokenCanvasRowVisible).toBe(true);
+				if (renderer.vue) await expect(vueTokenInput(page, initial.id)).toBeHidden();
+			} else {
+				expect(afterLink.visible).toContain(TOKEN_WIDGET_KEY);
+				if (renderer.vue) await expect(vueTokenInput(page, initial.id)).toBeVisible();
 			}
 		} catch (error) {
 			failure = error;

@@ -1,11 +1,13 @@
 import { expect, test } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
+import { frontendVersionPolicy } from "../frontend/frontend_version_policy.mjs";
 
 const NODE_NAME = "TranslateGemma";
 const VUE_SETTING = "Comfy.VueNodes.Enabled";
 const NODE_LIBRARY_SETTING = "Comfy.NodeLibrary.NewDesign";
 const FRONTEND_VERSION = process.env.COMFYUI_TEST_FRONTEND_VERSION;
+const FRONTEND_POLICY = frontendVersionPolicy(FRONTEND_VERSION);
 const ARTIFACT_DIR = path.resolve("output", "playwright", "tg059");
 const FORBIDDEN_SCREENSHOT_TEXT = [
 	"HF_TOKEN",
@@ -118,15 +120,22 @@ async function ensureNodeLibraryOpen(page) {
 	return search;
 }
 
-async function openNativeHelp(page) {
+async function findNodeLibraryItem(page) {
 	const search = await ensureNodeLibraryOpen(page);
 	await search.fill(NODE_NAME);
 
-	const leaf = page
-		.getByTestId("node-tree-leaf")
-		.filter({ hasText: NODE_NAME })
-		.first();
+	const leaf = FRONTEND_POLICY.nodeLibrary === "treeitem"
+		? page.getByRole("treeitem", { name: NODE_NAME, exact: true })
+			.and(page.locator('[data-tree-node-type="node"]'))
+		: page.getByTestId("node-tree-leaf").filter({
+			has: page.getByText(NODE_NAME, { exact: true }),
+		});
 	await expect(leaf).toBeVisible();
+	return leaf;
+}
+
+async function openNativeHelp(page) {
+	const leaf = await findNodeLibraryItem(page);
 	await leaf.hover();
 	await leaf.getByRole("button", { name: /learn more/i }).click();
 
@@ -279,11 +288,7 @@ for (const renderer of [
 			await openEphemeralBlankWorkflow(page);
 			expect(await getSetting(page, VUE_SETTING)).toBe(renderer.vue);
 
-			const search = await ensureNodeLibraryOpen(page);
-			await search.fill(NODE_NAME);
-			await expect(
-				page.getByTestId("node-tree-leaf").filter({ hasText: NODE_NAME }).first()
-			).toBeVisible();
+			await findNodeLibraryItem(page);
 			await applyEvidencePrivacyMatte(page);
 
 			const clip = await sidebarClip(page);
