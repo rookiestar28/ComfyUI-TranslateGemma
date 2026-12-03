@@ -1,6 +1,5 @@
 import ast
 import contextlib
-import importlib.util
 import json
 import os
 import sys
@@ -10,9 +9,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from support.repository_modules import load_model_loader
+
 
 ROOT = Path(__file__).resolve().parents[1]
-MODEL_LOADER = ROOT / "utils" / "model_loader.py"
 TRANSLATE_NODE = ROOT / "nodes" / "translate_node.py"
 REPO_4B = "google/translategemma-4b-it"
 REPO_12B = "google/translategemma-12b-it"
@@ -83,7 +83,6 @@ class ModelPathTests(unittest.TestCase):
         self.temp_root = Path(self._temp.name)
         self.instance_models = self.temp_root / "instance" / "models"
         self.registered_paths = []
-        self._loaded_module_names = []
         self._saved_modules = {
             name: sys.modules.get(name)
             for name in (
@@ -114,8 +113,6 @@ class ModelPathTests(unittest.TestCase):
         sys.modules.pop("comfy.model_management", None)
 
     def tearDown(self):
-        for name in self._loaded_module_names:
-            sys.modules.pop(name, None)
         for name, module in self._saved_modules.items():
             if module is None:
                 sys.modules.pop(name, None)
@@ -128,13 +125,7 @@ class ModelPathTests(unittest.TestCase):
         return list(self.registered_paths)
 
     def _load_module(self):
-        module_name = f"_model_path_test_loader_{len(self._loaded_module_names)}"
-        self._loaded_module_names.append(module_name)
-        spec = importlib.util.spec_from_file_location(module_name, MODEL_LOADER)
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[module_name] = module
-        spec.loader.exec_module(module)
-        return module
+        return load_model_loader(self)
 
     @staticmethod
     def _load_node_cache_context(get_model_path, redact_path, *, verbose=False):

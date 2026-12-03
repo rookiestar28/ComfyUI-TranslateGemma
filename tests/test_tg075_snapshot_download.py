@@ -1,4 +1,3 @@
-import importlib.util
 import io
 import os
 import sys
@@ -8,6 +7,8 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
+
+from support.repository_modules import load_model_loader
 
 
 class SnapshotDownloadContractTests(unittest.TestCase):
@@ -25,14 +26,10 @@ class SnapshotDownloadContractTests(unittest.TestCase):
             "folder_paths": types.ModuleType("folder_paths"),
             "huggingface_hub": hub,
         }
-        spec = importlib.util.spec_from_file_location(
-            "_tg075_model_loader", repo_root / "utils" / "model_loader.py"
-        )
-        loader = importlib.util.module_from_spec(spec)
         with patch.dict(sys.modules, modules), patch.dict(
             os.environ, {"TRANSLATEGEMMA_DOWNLOAD_RETRIES": "1"}, clear=True
         ), TemporaryDirectory(dir=repo_root) as cache, redirect_stdout(io.StringIO()):
-            spec.loader.exec_module(loader)
+            loader = load_model_loader(self)
             with self.assertRaisesRegex(RuntimeError, "network download failure"):
                 loader.ensure_model_downloaded("google/translategemma-4b-it", cache, "revision")
 

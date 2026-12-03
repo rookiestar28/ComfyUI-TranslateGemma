@@ -1,8 +1,9 @@
-import importlib.util
 import sys
 import types
 import unittest
 from pathlib import Path
+
+from support.repository_modules import load_model_loader
 
 
 class _Device:
@@ -75,12 +76,9 @@ class DeviceManagementTests(unittest.TestCase):
             name: sys.modules.get(name)
             for name in ("torch", "transformers", "folder_paths", "comfy", "comfy.model_management")
         }
-        self._module_names = []
         self._install_base_stubs(cuda_available=True, cuda_count=2)
 
     def tearDown(self):
-        for name in self._module_names:
-            sys.modules.pop(name, None)
         for name, module in self._orig_modules.items():
             if module is None:
                 sys.modules.pop(name, None)
@@ -130,14 +128,7 @@ class DeviceManagementTests(unittest.TestCase):
         sys.modules["comfy.model_management"] = model_management
 
     def _load_model_loader(self):
-        module_name = f"_tg015_model_loader_{len(self._module_names)}"
-        self._module_names.append(module_name)
-        path = Path.cwd() / "utils" / "model_loader.py"
-        spec = importlib.util.spec_from_file_location(module_name, path)
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[module_name] = module
-        spec.loader.exec_module(module)
-        return module
+        return load_model_loader(self)
 
     def test_comfy_helper_device_options_and_resolution(self):
         self._install_comfy_model_management()

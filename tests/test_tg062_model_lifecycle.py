@@ -1,7 +1,6 @@
 import ast
 import contextlib
 import gc
-import importlib.util
 import io
 import sys
 import threading
@@ -12,9 +11,10 @@ import weakref
 from contextlib import redirect_stdout
 from pathlib import Path
 
+from support.repository_modules import load_model_loader
+
 
 ROOT = Path(__file__).resolve().parents[1]
-MODEL_LOADER = ROOT / "utils" / "model_loader.py"
 TRANSLATE_NODE = ROOT / "nodes" / "translate_node.py"
 
 
@@ -106,12 +106,9 @@ class ModelLifecycleTests(unittest.TestCase):
             name: sys.modules.get(name)
             for name in ("torch", "transformers", "folder_paths", "comfy", "comfy.model_management")
         }
-        self._loaded_names = []
         self._install_stubs()
 
     def tearDown(self):
-        for name in self._loaded_names:
-            sys.modules.pop(name, None)
         for name, module in self._saved_modules.items():
             if module is None:
                 sys.modules.pop(name, None)
@@ -133,13 +130,7 @@ class ModelLifecycleTests(unittest.TestCase):
         sys.modules.pop("comfy.model_management", None)
 
     def _load_module(self):
-        name = f"_tg062_model_loader_{len(self._loaded_names)}"
-        spec = importlib.util.spec_from_file_location(name, MODEL_LOADER)
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[name] = module
-        self._loaded_names.append(name)
-        spec.loader.exec_module(module)
-        return module
+        return load_model_loader(self)
 
     def _configure_loaders(self, module, processor_loader, model_loader):
         module.AutoProcessor = processor_loader

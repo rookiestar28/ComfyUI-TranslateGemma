@@ -1,4 +1,3 @@
-import importlib.util
 import io
 import os
 import sys
@@ -9,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
+from support.repository_modules import load_model_loader
 
 LOADER_PATH = Path(__file__).resolve().parents[1] / "utils" / "model_loader.py"
 REPO_ID = "google/translategemma-4b-it"
@@ -37,9 +37,7 @@ class HuggingFaceEnvironmentGuidanceTests(unittest.TestCase):
             },
         )
         self.enterContext(module_patch)
-        spec = importlib.util.spec_from_file_location("_tg067_model_loader", LOADER_PATH)
-        self.loader = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(self.loader)
+        self.loader = load_model_loader(self)
         self.local_dir = self.enterContext(TemporaryDirectory(dir=LOADER_PATH.parents[1]))
 
     def download_failure(self, config, error):

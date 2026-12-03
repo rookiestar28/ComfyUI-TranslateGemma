@@ -1,5 +1,4 @@
 import contextlib
-import importlib.util
 import io
 import os
 import sys
@@ -8,6 +7,8 @@ import types
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+
+from support.repository_modules import load_model_loader
 
 
 _POLICY_ENV = (
@@ -104,7 +105,6 @@ class RemoteCodePolicyTests(unittest.TestCase):
                 "comfy.model_management",
             )
         }
-        self._loaded_module_names = []
 
         transformers_stub = types.ModuleType("transformers")
         transformers_stub.AutoTokenizer = object()
@@ -122,8 +122,6 @@ class RemoteCodePolicyTests(unittest.TestCase):
         sys.modules.pop("comfy.model_management", None)
 
     def tearDown(self):
-        for name in self._loaded_module_names:
-            sys.modules.pop(name, None)
         for name, module in self._saved_modules.items():
             if module is None:
                 sys.modules.pop(name, None)
@@ -136,13 +134,7 @@ class RemoteCodePolicyTests(unittest.TestCase):
                 os.environ[name] = value
 
     def _load_module(self):
-        module_name = f"_tg056_model_loader_{len(self._loaded_module_names)}"
-        self._loaded_module_names.append(module_name)
-        path = Path.cwd() / "utils" / "model_loader.py"
-        spec = importlib.util.spec_from_file_location(module_name, path)
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[module_name] = module
-        spec.loader.exec_module(module)
+        module = load_model_loader(self)
 
         module.resolve_device_override = lambda _option: {
             "device": "cpu",

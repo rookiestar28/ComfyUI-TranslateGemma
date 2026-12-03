@@ -1,8 +1,9 @@
-import importlib.util
 import sys
 import types
 import unittest
 from pathlib import Path
+
+from support.repository_modules import load_model_loader
 
 
 class _TorchCudaStub:
@@ -58,7 +59,6 @@ class OptionalBitsAndBytesTests(unittest.TestCase):
             name: sys.modules.get(name)
             for name in ("torch", "transformers", "folder_paths", "bitsandbytes")
         }
-        self._module_names = []
 
         transformers_stub = types.ModuleType("transformers")
         transformers_stub.AutoTokenizer = object()
@@ -73,8 +73,6 @@ class OptionalBitsAndBytesTests(unittest.TestCase):
         sys.modules.pop("bitsandbytes", None)
 
     def tearDown(self):
-        for name in self._module_names:
-            sys.modules.pop(name, None)
         for name, module in self._orig_modules.items():
             if module is None:
                 sys.modules.pop(name, None)
@@ -82,14 +80,7 @@ class OptionalBitsAndBytesTests(unittest.TestCase):
                 sys.modules[name] = module
 
     def _load_model_loader(self):
-        module_name = f"_tg054_model_loader_{len(self._module_names)}"
-        self._module_names.append(module_name)
-        path = Path.cwd() / "utils" / "model_loader.py"
-        spec = importlib.util.spec_from_file_location(module_name, path)
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[module_name] = module
-        spec.loader.exec_module(module)
-        return module
+        return load_model_loader(self)
 
     def test_quantization_none_does_not_import_bitsandbytes(self):
         finder = _BitsAndBytesFinder(AssertionError)

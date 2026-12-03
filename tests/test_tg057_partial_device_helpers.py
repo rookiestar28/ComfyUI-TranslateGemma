@@ -1,11 +1,12 @@
 import contextlib
-import importlib.util
 import io
 import sys
 import types
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+
+from support.repository_modules import load_model_loader
 
 
 class _Device:
@@ -116,12 +117,9 @@ class PartialDeviceHelperTests(unittest.TestCase):
                 "comfy.model_management",
             )
         }
-        self._loaded_module_names = []
         self._install_base_stubs(cuda_available=True, cuda_count=2)
 
     def tearDown(self):
-        for name in self._loaded_module_names:
-            sys.modules.pop(name, None)
         for name, module in self._saved_modules.items():
             if module is None:
                 sys.modules.pop(name, None)
@@ -160,14 +158,7 @@ class PartialDeviceHelperTests(unittest.TestCase):
         )
 
     def _load_module(self):
-        module_name = f"_tg057_model_loader_{len(self._loaded_module_names)}"
-        self._loaded_module_names.append(module_name)
-        path = Path.cwd() / "utils" / "model_loader.py"
-        spec = importlib.util.spec_from_file_location(module_name, path)
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[module_name] = module
-        spec.loader.exec_module(module)
-        return module
+        return load_model_loader(self)
 
     def test_desktop_partial_helper_honors_explicit_cpu(self):
         self._install_partial_host()

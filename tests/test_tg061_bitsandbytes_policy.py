@@ -5,6 +5,8 @@ import sys
 import types
 import unittest
 
+from support.repository_modules import load_model_loader
+
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MODEL_LOADER = ROOT / "utils" / "model_loader.py"
@@ -63,11 +65,8 @@ class BitsAndBytesPolicyTests(unittest.TestCase):
         folder_paths.models_dir = str(ROOT / ".tmp" / "models")
         sys.modules["folder_paths"] = folder_paths
         sys.modules.pop("bitsandbytes", None)
-        self.loaded_names = []
 
     def tearDown(self):
-        for name in self.loaded_names:
-            sys.modules.pop(name, None)
         for name, module in self.original_modules.items():
             if module is None:
                 sys.modules.pop(name, None)
@@ -75,14 +74,10 @@ class BitsAndBytesPolicyTests(unittest.TestCase):
                 sys.modules[name] = module
 
     def _load_model_loader(self):
-        module_name = f"_tg061_model_loader_{len(self.loaded_names)}"
-        spec = importlib.util.spec_from_file_location(module_name, MODEL_LOADER)
+        module = load_model_loader(self)
+        spec = module.__spec__
         self.assertIsNotNone(spec)
         self.assertIsNotNone(spec.loader)
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[module_name] = module
-        self.loaded_names.append(module_name)
-        spec.loader.exec_module(module)
         return module
 
     def test_optional_dependency_declarations_are_exact_and_base_stays_clean(self):
