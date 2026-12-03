@@ -1,11 +1,14 @@
 import ast
+import hashlib
 import io
+import json
 import os
 import socket
 import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from dataclasses import FrozenInstanceError, fields
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -48,6 +51,7 @@ class NodePipelineTests(unittest.TestCase):
         self.enterContext(patch.dict(sys.modules, self.dependencies))
         self.enterContext(patch.object(tempfile, "tempdir", str(self.scratch)))
         load = repository_importer(self)
+        self.load_module = load
         self.loader = load("utils.model_loader")
         self.module = load("nodes.translate_node")
         self.node = self.module.TranslateGemmaNode()
@@ -99,13 +103,13 @@ class NodePipelineTests(unittest.TestCase):
                 external_text=[], long_text_strategy=["auto_continue"],
             )
         self.assertEqual(result, ["two", "three", "four"])
-        scalar, *batch = [call.kwargs for call in fake.call_args_list]
-        self.assertEqual((scalar["text"], scalar["external_text"], scalar["long_text_strategy"]),
+        scalar, *batch = [call.args[0] for call in fake.call_args_list]
+        self.assertEqual((scalar.text, scalar.external_text, scalar.long_text_strategy),
                          ("scalar", None, "disable"))
-        self.assertEqual([call["text"] for call in batch], ["a", "b", "b"])
-        self.assertEqual([call["target_language"] for call in batch], ["French", "German", "Italian"])
-        self.assertEqual([call["external_text"] for call in batch], ["", "", ""])
-        self.assertEqual([call["long_text_strategy"] for call in batch], ["auto-continue"] * 3)
+        self.assertEqual([call.text for call in batch], ["a", "b", "b"])
+        self.assertEqual([call.target_language for call in batch], ["French", "German", "Italian"])
+        self.assertEqual([call.external_text for call in batch], ["", "", ""])
+        self.assertEqual([call.long_text_strategy for call in batch], ["auto-continue"] * 3)
         self.assertEqual(self.translate(external_text=[]), [""])
         self.model_load.assert_not_called()
 
@@ -128,7 +132,8 @@ class NodePipelineTests(unittest.TestCase):
 
     def test_missing_structured_wrapper_raises_in_strict_mode(self):
         self.processor.has_wrapper = False
-        with self.assertRaises(self.module.StructuredTruncationError) as raised:
+        error = self.load_module("utils.template_guard").StructuredTruncationError
+        with self.assertRaises(error) as raised:
             self.translate("source text too long", max_input_tokens=8, prompt_mode="structured")
         self.assertEqual(
             str(raised.exception),
@@ -337,43 +342,152 @@ class NodePipelineTests(unittest.TestCase):
         self.assertIsNone(self.loader._current_model)
 
 
-class RetrySignatureTests(unittest.TestCase):
-    def setUp(self):
-        source = (REPOSITORY_ROOT / "nodes" / "translate_node.py").read_text(encoding="utf-8")
-        tree = ast.parse(source)
-        self.method, = (
-            method for node in tree.body if isinstance(node, ast.ClassDef)
-            for method in node.body if isinstance(method, ast.FunctionDef) and method.name == "_translate_one"
-        )
-        self.retries = []
-        pending = list(reversed(self.method.body))
-        while pending:
-            node = pending.pop()
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
-                continue
-            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                    and isinstance(node.func.value, ast.Name) and node.func.value.id == "self"
-                    and node.func.attr == self.method.name):
-                self.retries.append(node)
-            pending.extend(reversed(list(ast.iter_child_nodes(node))))
-        self.assertEqual(len(self.retries), 2)
+    def test_schema_snapshot_and_normalizer_defaults_match_item_entry(self):
+        schema = self.node.INPUT_TYPES()
+        serialized = json.dumps(schema, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        self.assertEqual(hashlib.sha256(serialized).hexdigest(),
+                         "73cc6ba32af0ecce943aba5a5afff536b3c2615c359457c90eb82d2acd09aee6")
+        module = self.load_module("utils.node_inputs")
+        request = module.TranslationRequest()
+        metadata = {**schema["required"], **schema["optional"]}
+        self.assertEqual(set(metadata), {field.name for field in fields(request)})
+        sockets = {name for name, (_, options) in metadata.items() if options.get("forceInput")}
+        self.assertEqual(sockets, {"image", "external_text"})
+        self.assertEqual(len(metadata) - len(sockets), 19)
+        for name, (_, options) in metadata.items():
+            with self.subTest(name=name):
+                if name in sockets:
+                    self.assertNotIn("default", options)
+                    self.assertIsNone(getattr(request, name))
+                else:
+                    self.assertEqual(getattr(request, name), options["default"])
+                    self.assertIs(type(getattr(request, name)), type(options["default"]))
+        with self.assertRaises(FrozenInstanceError):
+            request.target_language = "Italian"
 
-    def missing_inputs(self, call):
-        signature = self.method.args
-        required = {arg.arg for arg in (*signature.posonlyargs, *signature.args, *signature.kwonlyargs)}
-        required.difference_update(("self", "_retry_plain_on_empty", "_eot_relaxed_retry"))
-        return required.difference(keyword.arg for keyword in call.keywords)
+    def test_generation_assembler_serves_both_paths_with_their_own_caps_and_stops(self):
+        generation = self.load_module("utils.generation")
+        self.model.script(("text", END_OF_TURN), ("extracted", EOS), ("translated", EOS))
+        with (
+            patch.dict(os.environ, TRANSLATEGEMMA_GENERATION_HEADROOM="512"),
+            patch.object(generation, "assemble_generation_kwargs", wraps=generation.assemble_generation_kwargs) as assemble,
+            patch.object(generation, "log_stop_reason", wraps=generation.log_stop_reason) as stop,
+        ):
+            self.assertEqual(self.translate("a" * 600, max_new_tokens=1024), ["text"])
+            self.assertEqual(self.translate(image=PIXEL, image_resize_mode="processor", max_new_tokens=1024), ["translated"])
+        self.assertEqual(assemble.call_count, 3)
+        for call, model_kwargs in zip(assemble.call_args_list, self.model.calls, strict=True):
+            inputs, tokenizer, prompt_len, max_new_tokens = call.args
+            self.assertIs(tokenizer, self.processor.tokenizer)
+            self.assertEqual(prompt_len, inputs["input_ids"].shape[1])
+            self.assertIs(model_kwargs["input_ids"], inputs["input_ids"])
+            self.assertEqual(model_kwargs["max_new_tokens"], max_new_tokens)
+            self.assertEqual(model_kwargs["eos_token_id"], [EOS, END_OF_TURN])
+            self.assertEqual(model_kwargs["pad_token_id"], EOS)
+            self.assertTrue(model_kwargs["use_cache"])
+            self.assertFalse(model_kwargs["do_sample"])
+            self.assertTrue(model_kwargs["stopping_criteria"])
+        self.assertEqual(self.model.calls[1]["max_new_tokens"], generation.IMAGE_EXTRACTION_MAX_TOKENS)
+        self.assertEqual([call.args[0].stop_reason.value for call in stop.call_args_list],
+                         ["end_of_turn", "eos_token", "eos_token"])
 
-    def test_recursive_retry_forwards_user_inputs(self):
-        for call in self.retries:
-            with self.subTest(line=call.lineno):
-                self.assertEqual(call.args, [], "Retry inputs must be explicit keywords")
-                self.assertNotIn(None, [keyword.arg for keyword in call.keywords])
-                self.assertEqual(self.missing_inputs(call), set())
+    def test_image_retry_and_pass_two_use_original_request_and_disable_continuation(self):
+        self.model.script(("", END_OF_TURN), ("long" * 150, EOS), ("translated", END_OF_TURN))
+        with (
+            patch.object(self.node, "_translate_image", wraps=self.node._translate_image) as image_stage,
+            patch.object(self.node, "_translate_one", wraps=self.node._translate_one) as text_stage,
+            patch.object(self.node, "_auto_continue_translate") as continuation,
+        ):
+            self.assertEqual(
+                self.translate(image=PIXEL, image_resize_mode="processor", external_text="ignored",
+                               long_text_strategy="auto-continue",
+                               max_input_tokens=0, max_new_tokens=768, quantization="bnb-8bit"),
+                ["translated"],
+            )
+        first, retry = image_stage.call_args_list
+        self.assertEqual(first.args[0], retry.args[0])
+        self.assertEqual(retry.kwargs, {"eot_relaxed_retry": True})
+        public, pass_two = [call.args[0] for call in text_stage.call_args_list]
+        self.assertEqual(public.long_text_strategy, "auto-continue")
+        self.assertEqual((pass_two.text, pass_two.image, pass_two.external_text), ("long" * 150, None, None))
+        self.assertEqual((pass_two.prompt_mode, pass_two.long_text_strategy, pass_two.image_two_pass),
+                         ("auto", "disable", False))
+        self.assertEqual((pass_two.max_input_tokens, pass_two.max_new_tokens, pass_two.quantization),
+                         (0, 768, "bnb-8bit"))
+        continuation.assert_not_called()
 
-    def test_signature_guard_reports_omitted_non_strategy_input(self):
-        call = self.retries[0]
-        original = self.missing_inputs(call)
-        self.assertNotIn("target_language", original)
-        call.keywords = [keyword for keyword in call.keywords if keyword.arg != "target_language"]
-        self.assertEqual(self.missing_inputs(call) - original, {"target_language"})
+
+class PipelineStructureTests(unittest.TestCase):
+    NODE = REPOSITORY_ROOT / "nodes" / "translate_node.py"
+    MODULES = ("node_inputs", "generation", "text_inputs", "image_inputs", "long_text")
+    TRANSITIONS = {
+        "_translate_one": ["self._translate_image(request)"],
+        "_text_result": [
+            "self._translate_one(replace(request, prompt_mode=PromptMode.AUTO.value), eot_relaxed_retry=True)",
+            "self._translate_one(replace(request, prompt_mode=PromptMode.PLAIN.value), retry_plain_on_empty=False)",
+        ],
+        "_translate_image": [
+            "self._translate_image(replace(request), eot_relaxed_retry=True)",
+            'self._translate_one(derived_text_request(request, image_result, prompt_mode="auto", image_two_pass=False))',
+        ],
+        "_auto_continue_translate": [
+            'self._translate_one(derived_text_request(request, instruction, prompt_mode="plain"), retry_plain_on_empty=False)',
+        ],
+        "_segmented_translate": [
+            "self._translate_one(derived_text_request(request, part, prompt_mode=request.prompt_mode))",
+        ],
+    }
+
+    def assert_request_transitions(self, node_source):
+        tree = ast.parse(node_source)
+        methods = {method.name: method for method in ast.walk(tree) if isinstance(method, ast.FunctionDef)}
+        for name, expected in self.TRANSITIONS.items():
+            calls = [
+                node for node in ast.walk(methods[name])
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and ast.unparse(node.func) in ("self._translate_one", "self._translate_image")
+            ]
+            actual = [ast.dump(node) for node in sorted(calls, key=lambda call: call.lineno)]
+            self.assertEqual(actual, [ast.dump(ast.parse(call, mode="eval").body) for call in expected], name)
+        auto_budget = [node for node in ast.walk(methods["_translate_one"])
+                       if isinstance(node, ast.Call) and ast.unparse(node.func) == "replace"]
+        self.assertEqual([ast.unparse(node) for node in auto_budget],
+                         ["replace(request, max_input_tokens=resolve_input_budget(tokenizer, request))"])
+        inputs_path = REPOSITORY_ROOT / "utils" / "node_inputs.py"
+        inputs = ast.parse(inputs_path.read_text(encoding="utf-8"))
+        derived = next(node for node in inputs.body
+                       if isinstance(node, ast.FunctionDef) and node.name == "derived_text_request")
+        replacement, = [node for node in ast.walk(derived)
+                        if isinstance(node, ast.Call) and ast.unparse(node.func) == "replace"]
+        self.assertEqual([ast.unparse(arg) for arg in replacement.args], ["request"])
+        self.assertEqual({kw.arg: ast.unparse(kw.value) for kw in replacement.keywords}, {
+            "text": "text", "external_text": "None", "image": "None", "image_enhance": "False",
+            "image_resize_mode": "'letterbox'", "image_two_pass": "image_two_pass",
+            "chinese_conversion_only": "False", "chinese_conversion_direction": "'auto_flip'",
+            "prompt_mode": "prompt_mode", "long_text_strategy": "'disable'",
+        })
+
+    def test_recursive_retries_keep_the_request_and_change_only_documented_fields(self):
+        self.assert_request_transitions(self.NODE.read_text(encoding="utf-8"))
+
+    def test_transition_guard_rejects_dropped_non_strategy_input(self):
+        source = self.NODE.read_text(encoding="utf-8")
+        original = "replace(request, prompt_mode=PromptMode.AUTO.value)"
+        self.assertEqual(source.count(original), 1)
+        mutated = source.replace(original, "replace(request, prompt_mode=PromptMode.AUTO.value, quantization='none')")
+        with self.assertRaisesRegex(AssertionError, "_text_result"):
+            self.assert_request_transitions(mutated)
+
+    def test_file_and_function_limits_and_single_generation_call(self):
+        calls = []
+        for file in (self.NODE, *(REPOSITORY_ROOT / "utils" / f"{n}.py" for n in self.MODULES)):
+            with self.subTest(file=file.name):
+                source = file.read_text(encoding="utf-8")
+                self.assertLessEqual(len(source.splitlines()), 700 if file == self.NODE else 500)
+                for node in ast.walk(ast.parse(source)):
+                    if isinstance(node, ast.FunctionDef):
+                        start = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+                        self.assertLessEqual(node.end_lineno - start + 1, 120, node.name)
+                    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "generate":
+                        calls.append(file.name)
+        self.assertEqual(calls, ["generation.py"])
