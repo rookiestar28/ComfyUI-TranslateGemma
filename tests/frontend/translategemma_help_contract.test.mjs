@@ -58,7 +58,7 @@ for (const frontendVersion of ["1.43.18", "1.48.7"]) {
 	});
 }
 
-test("is idempotent when frontend 1.50.2+ already resolved backend labels", () => {
+test("is idempotent when the frontend already resolved backend labels", () => {
 	const node = legacyNode();
 	node.widgets[0].label = LABEL_FALLBACKS.max_new_tokens;
 	node.widgets[0].options.label = LABEL_FALLBACKS.max_new_tokens;
@@ -73,16 +73,57 @@ test("is idempotent when frontend 1.50.2+ already resolved backend labels", () =
 	assert.equal(node.widgets[1].label.match(/0 = auto/g).length, 1);
 });
 
-test("normalizes mixed raw and resolved label fields without duplicating suffixes", () => {
+test("repairs a raw label without reassigning options or changing visibility", () => {
+	const widget = legacyNode().widgets[0];
+	const options = { ...widget.options, hidden: true, advanced: true, canvasOnly: false };
+	let currentOptions = options;
+	let setterCalls = 0;
+	Object.defineProperty(widget, "options", {
+		get: () => currentOptions,
+		set: (replacement) => {
+			setterCalls += 1;
+			currentOptions = replacement;
+		},
+	});
+
+	assert.equal(applyWidgetLabelFallbacks({ widgets: [widget] }), 1);
+	assert.equal(setterCalls, 0);
+	assert.strictEqual(widget.options, options);
+	assert.deepEqual(options, {
+		min: 0,
+		max: 8192,
+		step: 1,
+		label: LABEL_FALLBACKS.max_new_tokens,
+		hidden: true,
+		advanced: true,
+		canvasOnly: false,
+	});
+	assert.equal(widget.label, LABEL_FALLBACKS.max_new_tokens);
+	assert.equal(widget.name, "max_new_tokens");
+	assert.equal(widget.value, 512);
+});
+
+test("does not write an already resolved backend label or its raw or absent options", () => {
+	const name = "max_new_tokens";
+	const label = LABEL_FALLBACKS[name];
+	for (const options of [Object.freeze({ label: name }), undefined]) {
+		const widget = Object.freeze({ name, label, options });
+		assert.equal(applyWidgetLabelFallbacks({ widgets: [widget] }), 0);
+		assert.strictEqual(widget.options, options);
+	}
+});
+
+test("promotes a resolved options label without rewriting options for a resolved widget", () => {
 	const node = legacyNode();
 	node.widgets[0].options.label = LABEL_FALLBACKS.max_new_tokens;
 	node.widgets[1].label = LABEL_FALLBACKS.max_input_tokens;
 	node.widgets[1].options.label = "max_input_tokens";
 
-	assert.equal(applyWidgetLabelFallbacks(node), 2);
+	assert.equal(applyWidgetLabelFallbacks(node), 1);
+	assert.equal(node.widgets[0].options.label, LABEL_FALLBACKS.max_new_tokens);
+	assert.equal(node.widgets[1].options.label, "max_input_tokens");
 	for (const widget of node.widgets.slice(0, 2)) {
 		assert.equal(widget.label, LABEL_FALLBACKS[widget.name]);
-		assert.equal(widget.options.label, LABEL_FALLBACKS[widget.name]);
 		assert.equal(widget.label.match(/0 = auto/g).length, 1);
 	}
 });
@@ -101,17 +142,17 @@ test("preserves meaningful backend or localized labels", () => {
 	assert.equal(node.widgets[1].options.label, "輸入權杖上限（0 為自動）");
 });
 
-test("normalizes raw label fields to an existing meaningful label", () => {
+test("promotes a meaningful options label and leaves a localized widget label alone", () => {
 	const node = legacyNode();
 	node.widgets[0].options.label = "Output budget (automatic at zero)";
 	node.widgets[1].label = "輸入權杖上限（0 為自動）";
 	node.widgets[1].options.label = "max_input_tokens";
 
-	assert.equal(applyWidgetLabelFallbacks(node), 2);
+	assert.equal(applyWidgetLabelFallbacks(node), 1);
 	assert.equal(node.widgets[0].label, "Output budget (automatic at zero)");
 	assert.equal(node.widgets[0].options.label, "Output budget (automatic at zero)");
 	assert.equal(node.widgets[1].label, "輸入權杖上限（0 為自動）");
-	assert.equal(node.widgets[1].options.label, "輸入權杖上限（0 為自動）");
+	assert.equal(node.widgets[1].options.label, "max_input_tokens");
 });
 
 test("does not copy malicious backend metadata into labels or a DOM surface", () => {

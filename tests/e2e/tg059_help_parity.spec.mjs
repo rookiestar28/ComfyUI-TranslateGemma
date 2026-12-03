@@ -9,6 +9,7 @@ const NODE_LIBRARY_SETTING = "Comfy.NodeLibrary.NewDesign";
 const FRONTEND_VERSION = process.env.COMFYUI_TEST_FRONTEND_VERSION;
 const FRONTEND_POLICY = frontendVersionPolicy(FRONTEND_VERSION);
 const ARTIFACT_DIR = path.resolve("output", "playwright", "tg059");
+const TOKEN_CAPTIONS = ["max_new_tokens (0 = auto)", "max_input_tokens (0 = auto)"];
 const FORBIDDEN_SCREENSHOT_TEXT = [
 	"HF_TOKEN",
 	"HUGGINGFACE_HUB_TOKEN",
@@ -188,25 +189,68 @@ async function assertSafeScreenshotSurface(page, clip) {
 	}
 }
 
-async function inspectLiveLabels(page) {
-	return page.evaluate(() => {
+async function expectClassicTokenCaptions(page) {
+	const drawnCaptions = await page.evaluate(() => {
 		const app = globalThis.comfyAPI.app.app;
 		const activeGraphCount = app.graph._nodes.length;
 		const node = globalThis.LiteGraph?.createNode?.("TranslateGemma");
 		if (!node) throw new Error("TranslateGemma node type is not registered.");
-		if (node.graph || app.graph._nodes.length !== activeGraphCount) {
+		if (node.graph) throw new Error("Classic caption check requires a detached node.");
+
+		const scratch = document.createElement("canvas");
+		scratch.width = 460;
+		scratch.height = Math.ceil(node.size[1]);
+		node.setSize([440, node.size[1]]);
+		const ctx = scratch.getContext("2d");
+		if (!ctx) throw new Error("Scratch 2D canvas is unavailable.");
+		const captions = [];
+		const fillText = ctx.fillText;
+		ctx.fillText = function (text, ...coordinates) {
+			if (/^max_(?:new|input)_tokens\b/.test(text)) captions.push(text);
+			fillText.call(this, text, ...coordinates);
+		};
+		try {
+			node.drawWidgets(ctx, { lowQuality: false, editorAlpha: 1 });
+		} finally {
+			delete ctx.fillText;
+		}
+		if (app.graph._nodes.length !== activeGraphCount) {
 			throw new Error("Live label inspection must not mutate the active workflow graph.");
 		}
-		return node.widgets
-			.filter((widget) =>
-				["max_new_tokens", "max_input_tokens"].includes(widget.name)
-			)
-			.map((widget) => ({
-				name: widget.name,
-				label: widget.label ?? widget.options?.label ?? "",
-				value: widget.value,
-			}));
+		return captions;
 	});
+	expect(drawnCaptions).toEqual(TOKEN_CAPTIONS);
+}
+
+async function expectVueTokenCaptions(page) {
+	const nodeId = await page.evaluate(() => {
+		const app = globalThis.comfyAPI.app.app;
+		if (app.graph._nodes.length !== 0) {
+			throw new Error("Vue caption check requires an ephemeral blank workflow.");
+		}
+		const node = globalThis.LiteGraph.createNode("TranslateGemma");
+		if (!node) throw new Error("TranslateGemma node type is not registered.");
+		node.pos = [320, 80];
+		app.graph.add(node);
+		app.canvas?.centerOnNode?.(node);
+		return String(node.id);
+	});
+	try {
+		const body = page.getByTestId(`node-body-${nodeId}`);
+		const captions = body.getByTestId("widget-layout-field-label");
+		for (const expected of TOKEN_CAPTIONS) {
+			const caption = captions.and(body.getByText(expected, { exact: true }));
+			await expect(caption).toHaveCount(1);
+			await expect(caption).toBeVisible();
+		}
+	} finally {
+		await page.evaluate((id) => {
+			const graph = globalThis.comfyAPI.app.app.graph;
+			const node = graph._nodes.find((entry) => String(entry.id) === id);
+			if (node?.type === "TranslateGemma") graph.remove(node);
+			if (graph._nodes.length !== 0) throw new Error("Vue caption check did not restore the blank workflow.");
+		}, nodeId);
+	}
 }
 
 async function preserveSettings(page) {
@@ -314,19 +358,10 @@ for (const renderer of [
 				clip,
 			});
 
-			const labels = await inspectLiveLabels(page);
-			expect(labels).toHaveLength(2);
-			expect(labels.map(({ name }) => name)).toEqual([
-				"max_new_tokens",
-				"max_input_tokens",
-			]);
-			expect(labels.map(({ label }) => label)).toEqual([
-				"max_new_tokens (0 = auto)",
-				"max_input_tokens (0 = auto)",
-			]);
-			for (const { label } of labels) {
-				expect(label.match(/0 = auto/g)).toHaveLength(1);
-			}
+			await test.step(`Each token caption is rendered once in ${renderer.name}`, async () => {
+				if (renderer.vue) await expectVueTokenCaptions(page);
+				else await expectClassicTokenCaptions(page);
+			});
 		} finally {
 			await restoreSettings(page, original);
 		}
