@@ -78,6 +78,7 @@ A ComfyUI integration for TranslateGemma — Google's open source translation mo
   - [Long Text Strategy](#long-text-strategy)
   - [Language Code Normalization](#language-code-normalization)
 - [Default Settings](#default-settings)
+- [Advanced Environment Variables](#advanced-environment-variables)
 - [Performance Tips](#performance-tips)
 - [VRAM Notes (Native Models)](#vram-notes-native-models)
 - [Quantization (bitsandbytes)](#quantization-bitsandbytes)
@@ -148,7 +149,7 @@ TranslateGemma repos are gated under the Gemma terms.
 - `google/translategemma-12b-it`
 - `google/translategemma-27b-it`
 
-1) Authenticate (recommended):
+2) Authenticate (recommended):
 
 ```bash
 hf auth login
@@ -156,10 +157,10 @@ hf auth login
 
 Alternatively, set one of these environment variables for the ComfyUI process:
 
-- `HF_TOKEN`
-- `HUGGINGFACE_HUB_TOKEN`
+- `HF_TOKEN` (preferred)
+- `HUGGING_FACE_HUB_TOKEN` (legacy name, still read by `huggingface_hub`)
 
-1) Restart ComfyUI after changing authentication.
+3) Restart ComfyUI after changing authentication.
 
 ## Download Troubleshooting (Hugging Face)
 
@@ -171,7 +172,8 @@ Things to try:
 
 - Retry: downloads are resumable; restarting ComfyUI often continues where it left off.
 - Proxy: set `HTTP_PROXY` / `HTTPS_PROXY` for the ComfyUI process.
-- Mirror endpoint (community): set `HF_ENDPOINT` (or `HUGGINGFACE_HUB_ENDPOINT`) to a mirror URL, then restart ComfyUI.
+- Mirror endpoint (community): set `HF_ENDPOINT` to a mirror URL, then restart ComfyUI.
+- Download attempts: `TRANSLATEGEMMA_DOWNLOAD_RETRIES` sets the total number of resumable download attempts per run (default `2`, minimum `1`).
 - Offline/manual: download the model on a machine that can reach Hugging Face, then copy the downloaded folder into the
   model cache directory (see **Model Storage Location** below) and restart ComfyUI.
 
@@ -332,22 +334,23 @@ If small text is missed, try enabling `image_enhance=true` to apply mild pixel-o
 - `TRANSLATEGEMMA_IMAGE_ENHANCE_MODE`: `gentle` (default) or `legacy`
 - `TRANSLATEGEMMA_IMAGE_ENHANCE_CONTRAST`: contrast factor (default `1.10`)
 - `TRANSLATEGEMMA_IMAGE_ENHANCE_SHARPNESS`: sharpness factor (default `1.10`)
-- `TRANSLATEGEMMA_AUTO_MAX_NEW_TOKENS_MAX`: optional hard cap for `max_new_tokens=0` (Auto) to limit long-form outputs. If unset, Auto is only limited by context budget + other safeguards.
 
 When `debug=true`, the node prints a redacted filename for the preprocessed temporary PNG and keeps it for inspection. Set `TRANSLATEGEMMA_VERBOSE_DEBUG=1` only when an exact path is required for local troubleshooting.
 
-Additionally, when `debug=true`, the node saves intermediate images under `debug/`:
+Additionally, when `debug=true`, the node saves intermediate images in a `debug/` folder inside this custom node's directory:
 - `resize_mode` + `enhance_mode` prefixed files
 - both the resize-only and enhance-applied variants (when enabled)
 
-Note: For image translation, `max_input_tokens` values that are too small can truncate the model’s visual tokens and cause unrelated outputs. The node enforces a safe minimum when truncation is enabled.
+These copies of your input images are not deleted automatically; remove them when you no longer need them.
+
+Note: For image translation, `max_input_tokens` values that are too small can truncate the model’s visual tokens and cause unrelated outputs. When truncation is enabled, the node raises the image input budget to at least 2048 tokens.
 
 ### Notes on Chinese Variants
 
 For better Traditional Chinese output consistency, the node maps:
 
 - Chinese (Simplified) -> `zh`
-- Chinese (Traditional) -> `zh-Hant`
+- Chinese (Traditional) -> `zh_Hant` (the official chat template reads it as `zh-Hant`)
 
 When `source_language=Auto Detect`, the node will try to distinguish Simplified vs Traditional Chinese:
 
@@ -358,11 +361,11 @@ If the text is too short or ambiguous, Auto Detect may still resolve to `zh`. Fo
 
 Tip: If your input is Simplified Chinese but you want Traditional output, set `source_language=Auto Detect` (or `Chinese (Simplified)`) and `target_language=Chinese (Traditional)`.
 
-If you still see mixed Simplified/Traditional output when targeting Traditional Chinese, you can enable a best-effort post-edit conversion using OpenCC:
+When targeting Traditional Chinese, the node applies a best-effort OpenCC post-edit to avoid mixed Simplified/Traditional output:
 
-- Install: `pip install opencc-python-reimplemented`
-- Default behavior: when `target_language=Chinese (Traditional)` the node will convert Simplified → Traditional if OpenCC is available
-- Disable: set `TRANSLATEGEMMA_TRADITIONAL_POSTEDIT=0`
+- Default behavior: when `target_language=Chinese (Traditional)` the node converts Simplified → Traditional (text and image translation)
+- OpenCC (`opencc-python-reimplemented`) is part of the base `requirements.txt`; if it is missing, the node returns the unconverted model output (with a note in the console when `debug=true`)
+- Disable: set `TRANSLATEGEMMA_TRADITIONAL_POSTEDIT=0` (or `false`)
 
 ### Chinese Conversion-Only Mode
 
@@ -384,7 +387,7 @@ For workflows that only need **script conversion** (Simplified ↔ Traditional) 
 
 **Requirements:**
 
-- Install OpenCC: `pip install opencc-python-reimplemented`
+- OpenCC (`opencc-python-reimplemented`), installed with the base `requirements.txt`
 
 **Limitations:**
 
@@ -435,13 +438,13 @@ For long texts, the model may stop early (emitting `<end_of_turn>`) before compl
 
 **Limitations:**
 
-- Text-only for v1 (image path not affected).
+- Text-only: the image path does not use these strategies.
 - `segmented` mode has higher latency for many-paragraph documents.
 - `auto-continue` continuation quality depends on model; may occasionally repeat or diverge.
 
 ### Language Code Normalization
 
-The node accepts both `_` and `-` variants for language codes (e.g., `zh_Hant` and `zh-Hant`). Internally, codes are normalized to match the official TranslateGemma template format.
+The language inputs normally carry language names from the dropdown. If a workflow supplies a language code instead, both `_` and `-` variants are accepted (e.g., `zh_Hant` and `zh-Hant`). The node passes its internal codes (such as `zh_Hant`) to the official TranslateGemma chat template, which converts `_` to `-` itself.
 
 If an unsupported language is passed, the node prints a warning and defaults to English. Set `TRANSLATEGEMMA_STRICT_LANG=1` to raise an error instead.
 
@@ -470,6 +473,20 @@ The following are the authoritative defaults for configurable widgets (link inpu
 | `long_text_strategy` | `disable` | Single-call (no continuation) |
 | `quantization` | `none` | No quantization (full precision) |
 
+## Advanced Environment Variables
+
+Set these for the ComfyUI process and restart ComfyUI. Numeric values outside the listed range are clamped; invalid values fall back to the default.
+
+| Variable | Default | Range | Effect |
+|----------|---------|-------|--------|
+| `TRANSLATEGEMMA_AUTO_MAX_NEW_TOKENS_MAX` | unset | 64–8192 | Optional hard cap for `max_new_tokens=0` (Auto). If unset, Auto is limited by the remaining context budget and the safeguards below. |
+| `TRANSLATEGEMMA_GENERATION_HEURISTIC_MULTIPLIER` | `2.0` | 1.0–10.0 | Output cap per model call: `input_tokens × multiplier + headroom`. This cap also applies when `max_new_tokens` is set explicitly; raise it for unusually long outputs. |
+| `TRANSLATEGEMMA_GENERATION_HEADROOM` | `64` | 0–1024 | Extra tokens added to the output cap above. |
+| `TRANSLATEGEMMA_REPEAT_GUARD_WINDOW` | `12` | 4–64 | Stops generation when this many identical tokens repeat in a row. |
+| `TRANSLATEGEMMA_REPEAT_GUARD_MIN_GEN` | `32` | 8–256 | Minimum generated tokens before the repeat guard can stop generation. |
+
+Other variables are documented in their sections: download attempts, image enhancement, Traditional Chinese post-edit, strict language codes, BitsAndBytes, remote code, unsafe weights, revision pinning, and verbose debug.
+
 ## Performance Tips
 
 - Leave `keep_model_loaded=true` for repeated use (avoids reload time).
@@ -492,7 +509,7 @@ The following are the authoritative defaults for configurable widgets (link inpu
 
 ### How It Works
 
-The `quantization` input allows you to load the model in lower precision using [bitsandbytes](https://github.com/TimDettmers/bitsandbytes):
+The `quantization` input allows you to load the model in lower precision using [bitsandbytes](https://github.com/bitsandbytes-foundation/bitsandbytes):
 
 | Mode | VRAM Reduction | Quality | Notes |
 |------|----------------|---------|-------|

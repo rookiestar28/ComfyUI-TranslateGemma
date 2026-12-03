@@ -6,12 +6,12 @@ Open ComfyUI's **Node Library**, find **TranslateGemma**, and use **Learn More**
 
 ## Inputs
 
-- `text`: Built-in text input. Ignored when `external_text` is connected.
+- `text`: Built-in text input. Ignored when `external_text` is connected. Empty or whitespace-only input returns empty output.
 - `target_language`: Translation target language.
 - `model_size`: `4B`, `12B`, or `27B`. Larger models can improve quality but need more memory.
 - `device`: `default` follows ComfyUI's active device. `cpu` forces CPU. `gpu:N` selects the Nth host GPU option when ComfyUI exposes one.
 - `source_language`: Use `Auto Detect` for text. Image translation requires an explicit source language.
-- `external_text`: Optional connected text input. When connected, it overrides `text`.
+- `external_text`: Optional connected text input. When connected, it overrides `text`, even if the connected value is empty.
 - `prompt_mode`: `auto` tries the structured TranslateGemma chat template first and falls back to plain prompting. `structured` fails loudly if the template is unavailable. `plain` uses instruction text only.
 - `max_new_tokens`: Maximum output tokens. `0` enables automatic sizing.
 - `max_input_tokens`: Input token budget. `0` enables automatic sizing that reserves room for output.
@@ -41,6 +41,8 @@ Directions:
 - `to_traditional`: force Simplified to Traditional.
 - `to_simplified`: force Traditional to Simplified.
 
+This mode is text-only: a connected image returns an error. `auto_flip` returns an error when the input variant is ambiguous; choose a forced direction in that case.
+
 ## Long Text
 
 `long_text_strategy` controls long input behavior:
@@ -48,6 +50,8 @@ Directions:
 - `disable`: single model call.
 - `auto-continue`: best-effort continuation if the model stops early on long text.
 - `segmented`: translate paragraph-by-paragraph and preserve blank-line separators.
+
+These strategies apply to text input only.
 
 ## Optional Quantization
 
