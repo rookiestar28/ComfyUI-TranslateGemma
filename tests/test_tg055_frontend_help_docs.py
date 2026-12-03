@@ -53,7 +53,12 @@ class FrontendHelpDocsTests(unittest.TestCase):
         self.assertNotIn("innerHTML", js)
         self.assertIn('export const NODE_NAME = "TranslateGemma";', contract)
         self.assertIn("export const LABEL_FALLBACKS", contract)
-        self.assertIn("isMeaningfulLabel", contract)
+        self.assertIn("Object.hasOwn(LABEL_FALLBACKS, widget.name)", contract)
+        self.assertRegex(
+            contract,
+            r"if\s*\(widget\.label\s*&&\s*widget\.label\s*!==\s*widget\.name\)\s*continue\s*;",
+        )
+        self.assertNotRegex(contract, r"\bwidget\s*\.\s*options\s*=(?!=)")
 
 
 if __name__ == "__main__":
