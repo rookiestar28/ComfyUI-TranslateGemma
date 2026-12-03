@@ -95,7 +95,7 @@ A ComfyUI integration for TranslateGemma — Google's open source translation mo
 - Host-aligned device override: `default`, `cpu`, or `gpu:N` when available
 - Optional BitsAndBytes quantization as a separate install path
 - Chinese conversion-only mode: Simplified↔Traditional conversion via OpenCC without loading the model
-- Native Node Help through ComfyUI's Node Library in both Classic and Vue Nodes
+- Native Node Help in both Classic and Vue Nodes: right-click the node and choose **Node Info**, or use **Learn More** in the legacy Node Library design
 - All established controls visible by default in Classic and Vue Nodes
 - Importable workflow templates with legacy positional and newer named-value compatibility
 
@@ -135,7 +135,7 @@ pip install -r requirements.txt
 pip install -r requirements-quantization.txt
 ```
 
-ComfyUI Desktop and portable ComfyUI users must run this with the Python environment used by ComfyUI, not a separate global Python. This installs `bitsandbytes>=0.49.2` and does not replace ComfyUI's PyTorch build. If the optional install or backend check fails, keep `quantization=none`.
+ComfyUI Desktop, Comfy-Desktop, and portable ComfyUI users must run this with the Python environment used by ComfyUI, not a separate global Python. This installs `bitsandbytes>=0.49.2` and does not replace ComfyUI's PyTorch build. If the optional install or backend check fails, keep `quantization=none`.
 
 4) Restart ComfyUI.
 
@@ -218,6 +218,14 @@ If the first registered root is read-only, complete snapshots there can still be
 missing/incomplete model cannot be downloaded or resumed there. The node will not silently write
 to another disk; choose a writable default root instead.
 
+Comfy-Desktop, the successor to ComfyUI Desktop, writes this configuration for its shared model
+folders at each launch and marks the primary shared folder as the default. It registers the `LLM`
+category only when an `LLM` folder exists in a shared folder; it creates that folder at launch when
+the instance's own `models` directory already has one. Until then, downloads go to the instance's
+`models/LLM`. To download into the shared folder from the start, create `LLM` in the primary shared
+models folder and restart Comfy-Desktop. Complete snapshots already in the instance path are still
+reused.
+
 ### Manual / Offline Download (Recommended for Restricted Networks)
 
 Yes — you can manually download the model files and place them into the folders above.
@@ -276,7 +284,7 @@ All established controls are visible when the node is created in Classic or Vue 
 | `target_language` | COMBO | Translation target language. Does not affect `chinese_conversion_only=true`. |
 | `source_language` | COMBO | Auto Detect is supported for text only. Images require explicit source language. Default: Auto Detect. |
 | `model_size` | COMBO | 4B (fastest) / 12B / 27B trade-off (speed vs quality vs VRAM). Gated repos require HF authentication. See VRAM Notes below for rough estimates. |
-| `device` | COMBO | Device override. `default` uses ComfyUI's active device; `cpu` forces CPU; `gpu:N` selects the Nth host GPU option when available. Invalid saved values fall back to `default`. |
+| `device` | COMBO | Device override. `default` uses ComfyUI's active device; `cpu` forces CPU; `gpu:N` selects the Nth host GPU option when available. On Windows, ComfyUI exposes only the first GPU unless started with `--cuda-device all`. Invalid saved values fall back to `default`. |
 | `prompt_mode` | COMBO | `auto` (structured first, fallback to plain) / `structured` (fail if unavailable) / `plain` (instruction only). Default: `auto`. |
 | `max_new_tokens` | INT | Maximum output tokens. `0` = Auto (based on input length and remaining context budget). Also clamped by the model context window. Default: 512. |
 | `max_input_tokens` | INT | Input truncation limit. `0` = Auto (reserve room for output within context). Too low can break multimodal inputs/templates. Default: 2048. |
@@ -539,7 +547,7 @@ Official upstream packages currently describe NVIDIA CUDA, AMD ROCm, Intel XPU, 
 
 - Install into the ComfyUI Python environment: `python -m pip install -r requirements-quantization.txt` or `python -m pip install "bitsandbytes>=0.49.2"`.
 - Use only the [official BitsAndBytes installation guide](https://huggingface.co/docs/bitsandbytes/installation) and official PyPI packages.
-- ComfyUI Desktop users should keep the host's PyTorch build. If installation or backend loading fails, use `quantization=none` or the 4B model.
+- ComfyUI Desktop and Comfy-Desktop users should keep the host's PyTorch build. If installation or backend loading fails, use `quantization=none` or the 4B model.
 
 "BitsAndBytesConfig not found":
 

@@ -2,14 +2,14 @@
 
 Translate text with Google's TranslateGemma instruction models inside ComfyUI. The node supports text translation, image text translation through the multimodal model path, Chinese Simplified/Traditional conversion-only mode, and long-text strategies.
 
-Open ComfyUI's **Node Library**, find **TranslateGemma**, and use **Learn More** to view this native Node Help page. The same help content is available with Classic and Vue Nodes.
+To view this native Node Help page, right-click a **TranslateGemma** node and choose **Node Info**, which opens the **Info** tab of the side panel. In the legacy **Node Library** design, **Learn More** on the TranslateGemma entry opens the same page. The same help content is available with Classic and Vue Nodes.
 
 ## Inputs
 
 - `text`: Built-in text input. Ignored when `external_text` is connected. Empty or whitespace-only input returns empty output.
 - `target_language`: Translation target language.
 - `model_size`: `4B`, `12B`, or `27B`. Larger models can improve quality but need more memory.
-- `device`: `default` follows ComfyUI's active device. `cpu` forces CPU. `gpu:N` selects the Nth host GPU option when ComfyUI exposes one.
+- `device`: `default` follows ComfyUI's active device. `cpu` forces CPU. `gpu:N` selects the Nth host GPU option when ComfyUI exposes one. On Windows, ComfyUI exposes only the first GPU unless it is started with `--cuda-device all`.
 - `source_language`: Use `Auto Detect` for text. Image translation requires an explicit source language.
 - `external_text`: Optional connected text input. When connected, it overrides `text`, even if the connected value is empty.
 - `prompt_mode`: `auto` tries the structured TranslateGemma chat template first and falls back to plain prompting. `structured` fails loudly if the template is unavailable. `plain` uses instruction text only.
