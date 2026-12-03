@@ -1,3 +1,4 @@
+import ast
 import io
 import os
 import socket
@@ -209,12 +210,24 @@ class NodePipelineTests(unittest.TestCase):
         self.assertEqual(self.translate("x" * 520, long_text_strategy="auto-continue"),
                          [f"{original} {new_text}"])
 
-    @unittest.expectedFailure
     def test_empty_retry_preserves_auto_continue_strategy(self):
         self.model.script(("", END_OF_TURN), ("partial", END_OF_TURN))
-        with patch.object(self.node, "_auto_continue_translate", return_value="continued"):
+        with patch.object(self.node, "_auto_continue_translate", return_value="continued") as continuation:
             result = self.translate("x" * 520, long_text_strategy="auto-continue")
         self.assertEqual(result, ["continued"], "relaxed empty-output retry lost auto-continue")
+        continuation.assert_called_once()
+        self.assertEqual([call["eos_token_id"] for call in self.model.calls], [[EOS, END_OF_TURN], EOS])
+        self.assertEqual(self.processor.tokenizer.plain_calls, [])
+
+    def test_plain_retry_preserves_auto_continue_strategy(self):
+        self.model.script(("", END_OF_TURN), ("", END_OF_TURN), ("partial", END_OF_TURN))
+        with patch.object(self.node, "_auto_continue_translate", return_value="continued") as continuation:
+            result = self.translate("x" * 520, long_text_strategy="auto-continue")
+        self.assertEqual(result, ["continued"], "plain empty-output retry lost auto-continue")
+        continuation.assert_called_once()
+        self.assertEqual([call["eos_token_id"] for call in self.model.calls], [[EOS, END_OF_TURN], EOS,
+                                                                           [EOS, END_OF_TURN]])
+        self.assertEqual(len(self.processor.tokenizer.plain_calls), 1)
 
     def test_image_auto_detect_reports_exact_error_without_loading(self):
         self.assertEqual(
@@ -322,3 +335,45 @@ class NodePipelineTests(unittest.TestCase):
         self.assertEqual(self.lock_observations, [True, True])
         self.unload.assert_called_once_with()
         self.assertIsNone(self.loader._current_model)
+
+
+class RetrySignatureTests(unittest.TestCase):
+    def setUp(self):
+        source = (REPOSITORY_ROOT / "nodes" / "translate_node.py").read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        self.method, = (
+            method for node in tree.body if isinstance(node, ast.ClassDef)
+            for method in node.body if isinstance(method, ast.FunctionDef) and method.name == "_translate_one"
+        )
+        self.retries = []
+        pending = list(reversed(self.method.body))
+        while pending:
+            node = pending.pop()
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+                continue
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and isinstance(node.func.value, ast.Name) and node.func.value.id == "self"
+                    and node.func.attr == self.method.name):
+                self.retries.append(node)
+            pending.extend(reversed(list(ast.iter_child_nodes(node))))
+        self.assertEqual(len(self.retries), 2)
+
+    def missing_inputs(self, call):
+        signature = self.method.args
+        required = {arg.arg for arg in (*signature.posonlyargs, *signature.args, *signature.kwonlyargs)}
+        required.difference_update(("self", "_retry_plain_on_empty", "_eot_relaxed_retry"))
+        return required.difference(keyword.arg for keyword in call.keywords)
+
+    def test_recursive_retry_forwards_user_inputs(self):
+        for call in self.retries:
+            with self.subTest(line=call.lineno):
+                self.assertEqual(call.args, [], "Retry inputs must be explicit keywords")
+                self.assertNotIn(None, [keyword.arg for keyword in call.keywords])
+                self.assertEqual(self.missing_inputs(call), set())
+
+    def test_signature_guard_reports_omitted_non_strategy_input(self):
+        call = self.retries[0]
+        original = self.missing_inputs(call)
+        self.assertNotIn("target_language", original)
+        call.keywords = [keyword for keyword in call.keywords if keyword.arg != "target_language"]
+        self.assertEqual(self.missing_inputs(call) - original, {"target_language"})

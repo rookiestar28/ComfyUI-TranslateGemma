@@ -1117,6 +1117,7 @@ class TranslateGemmaNode:
             if not translated_text:
                 # Only auto-retry in auto mode; structured mode should remain strict.
                 if mode == PromptMode.AUTO and _retry_plain_on_empty:
+                    # Both retries must pass long_text_strategy; its default disables continuation.
                     if not _eot_relaxed_retry:
                         print(
                             "[TranslateGemma] WARNING: Model returned empty output "
@@ -1144,6 +1145,7 @@ class TranslateGemmaNode:
                             chinese_conversion_only=chinese_conversion_only,
                             chinese_conversion_direction=chinese_conversion_direction,
                             quantization=quantization,  # TG-014
+                            long_text_strategy=long_text_strategy,
                             _retry_plain_on_empty=True,
                             _eot_relaxed_retry=True,
                         )
@@ -1173,6 +1175,7 @@ class TranslateGemmaNode:
                         chinese_conversion_only=chinese_conversion_only,
                         chinese_conversion_direction=chinese_conversion_direction,
                         quantization=quantization,  # TG-014
+                        long_text_strategy=long_text_strategy,
                         _retry_plain_on_empty=False,
                         _eot_relaxed_retry=False,
                     )
