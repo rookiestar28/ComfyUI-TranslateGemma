@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline real-package worker for the TG-058 Transformers matrix.
+"""Offline real-package worker for the Transformers matrix.
 
 The worker emits exactly one JSON object and never exposes raw exception text.
 API sources:
@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import importlib.metadata
 import importlib.util
+import inspect
 import io
 import json
 import os
@@ -25,7 +27,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 
-RESULT_SCHEMA_VERSION = 1
+RESULT_SCHEMA_VERSION = 2
 REQUIRED_SURFACES = (
     "imports",
     "auto_processor",
@@ -36,14 +38,13 @@ REQUIRED_SURFACES = (
     "generation",
     "bnb_config_without_bnb",
     "project_model_loader",
+    "snapshot_download_keywords",
+    "langid_import",
 )
 _EXPECTED_LANES = {
-    "py312-tf4.57.3": ("3.12", "4.57.3"),
-    "py312-tf5.0.0": ("3.12", "5.0.0"),
-    "py312-tf5.14.1": ("3.12", "5.14.1"),
-    "py313-tf4.57.3": ("3.13", "4.57.3"),
-    "py313-tf5.0.0": ("3.13", "5.0.0"),
-    "py313-tf5.14.1": ("3.13", "5.14.1"),
+    f"py{python.replace('.', '')}-tf{transformers}": (python, transformers)
+    for python in ("3.12", "3.13", "3.14")
+    for transformers in ("4.57.3", "5.0.0", "5.25.1")
 }
 
 
@@ -84,7 +85,7 @@ def _probe_imports(context: dict[str, Any]) -> None:
     )
 
     assert transformers.__version__ == context["expected_transformers"]
-    assert torch.__version__.startswith(context["expected_torch"])
+    assert torch.__version__.split("+", 1)[0] == context["expected_torch"]
     assert f"{sys.version_info.major}.{sys.version_info.minor}" == context["expected_python"]
     context.update(
         {
@@ -307,7 +308,7 @@ def _probe_project_model_loader(context: dict[str, Any]) -> None:
     folder_paths.models_dir = str(context["work_dir"] / "models")
     previous = sys.modules.get("folder_paths")
     sys.modules["folder_paths"] = folder_paths
-    module_name = f"_tg058_model_loader_{context['lane'].replace('.', '_')}"
+    module_name = f"_tg075_model_loader_{context['lane'].replace('.', '_')}"
     try:
         spec = importlib.util.spec_from_file_location(
             module_name, repo_root / "utils" / "model_loader.py"
@@ -324,6 +325,32 @@ def _probe_project_model_loader(context: dict[str, Any]) -> None:
             sys.modules.pop("folder_paths", None)
         else:
             sys.modules["folder_paths"] = previous
+
+
+def _probe_snapshot_download_keywords(context: dict[str, Any]) -> None:
+    from huggingface_hub import snapshot_download
+
+    signature = inspect.signature(snapshot_download)
+    # Check the installed call boundary without invoking Hub network or cache code.
+    signature.bind(repo_id="fixture/fixture", local_dir="fixture", revision=None)
+    context["deprecated_snapshot_keywords"] = {
+        name: name in signature.parameters
+        for name in ("local_dir_use_symlinks", "resume_download")
+    }
+
+
+def _probe_langid_import(context: dict[str, Any]) -> None:
+    import langid
+
+    assert importlib.metadata.version("langid") == "1.1.6"
+    assert callable(langid.classify)
+
+
+def _installed_version(distribution: str) -> str | None:
+    try:
+        return importlib.metadata.version(distribution)
+    except importlib.metadata.PackageNotFoundError:
+        return None
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -344,9 +371,10 @@ def resolve_work_dir(repo_root: Path, lane: str, requested: str | os.PathLike[st
         raise WorkerValidationError("REPOSITORY_ROOT_MISMATCH")
     if lane not in _EXPECTED_LANES:
         raise WorkerValidationError("LANE_INVALID")
-    expected = (repo_root / ".tmp" / "tg058" / "work" / lane).resolve()
+    expected = repo_root / ".tmp" / "tg075" / "work" / lane
     resolved = Path(requested).resolve()
-    if resolved != expected:
+    # A redirect could otherwise turn cleanup into deletion outside the lane.
+    if resolved != expected or expected.resolve() != expected:
         raise WorkerValidationError("WORK_DIRECTORY_MISMATCH")
     return resolved
 
@@ -365,12 +393,16 @@ def _input_failure_payload(args: argparse.Namespace) -> dict[str, Any]:
     surfaces = OrderedDict((surface, "SKIP") for surface in REQUIRED_SURFACES)
     surfaces[REQUIRED_SURFACES[0]] = "FAIL"
     expected = _EXPECTED_LANES.get(args.lane)
+    if expected is not None and expected[0] != "3.14":
+        surfaces["langid_import"] = "N/A"
     return {
         "schema_version": RESULT_SCHEMA_VERSION,
         "lane": args.lane if expected is not None else "invalid-lane",
         "python": f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}",
-        "transformers": expected[1] if expected is not None else "invalid",
-        "torch": "2.10.0",
+        "transformers": None,
+        "torch": None,
+        "huggingface_hub": None,
+        "deprecated_snapshot_keywords": None,
         "command": "python scripts/transformers_matrix_probe.py",
         "result": "FAIL",
         "surfaces": surfaces,
@@ -408,12 +440,18 @@ def main(argv: list[str] | None = None) -> int:
             ("generation", _probe_generation),
             ("bnb_config_without_bnb", _probe_bnb_config),
             ("project_model_loader", _probe_project_model_loader),
+            ("snapshot_download_keywords", _probe_snapshot_download_keywords),
+            ("langid_import", _probe_langid_import),
         )
     )
     surfaces = OrderedDict((surface, "SKIP") for surface in REQUIRED_SURFACES)
+    if args.expected_python != "3.14":
+        surfaces["langid_import"] = "N/A"
     error_category = None
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
         for surface, probe in probes.items():
+            if surfaces[surface] == "N/A":
+                continue
             try:
                 probe(context)
                 surfaces[surface] = "PASS"
@@ -421,13 +459,15 @@ def main(argv: list[str] | None = None) -> int:
                 surfaces[surface] = "FAIL"
                 error_category = f"{surface.upper()}_{failure_category(error)}"
                 break
-    passed = error_category is None and all(value == "PASS" for value in surfaces.values())
+    passed = error_category is None and all(value in {"PASS", "N/A"} for value in surfaces.values())
     payload = {
         "schema_version": RESULT_SCHEMA_VERSION,
         "lane": args.lane,
         "python": f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}",
-        "transformers": getattr(context.get("transformers_module"), "__version__", args.expected_transformers),
-        "torch": getattr(context.get("torch"), "__version__", args.expected_torch),
+        "transformers": _installed_version("transformers"),
+        "torch": _installed_version("torch"),
+        "huggingface_hub": _installed_version("huggingface-hub"),
+        "deprecated_snapshot_keywords": context.get("deprecated_snapshot_keywords"),
         "command": "python scripts/transformers_matrix_probe.py",
         "result": "PASS" if passed else "FAIL",
         "surfaces": surfaces,

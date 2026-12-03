@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare and verify the repo-local TG-058 Transformers compatibility matrix.
+"""Prepare and verify the repo-local Transformers compatibility matrix.
 
 Sources:
 - https://pypi.org/project/transformers/
@@ -23,11 +23,12 @@ from typing import Any, Iterable
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-MATRIX_RELATIVE_ROOT = Path(".tmp") / "tg058"
-PYTHON_VERSIONS = ("3.12", "3.13")
-TRANSFORMERS_VERSIONS = ("4.57.3", "5.0.0", "5.14.1")
+MATRIX_RELATIVE_ROOT = Path(".tmp") / "tg075"
+PYTHON_VERSIONS = ("3.12", "3.13", "3.14")
+TRANSFORMERS_VERSIONS = ("4.57.3", "5.0.0", "5.25.1")
 TORCH_VERSION = "2.10.0"
-RESULT_SCHEMA_VERSION = 1
+LANGID_VERSION = "1.1.6"
+RESULT_SCHEMA_VERSION = 2
 REQUIRED_SURFACES = (
     "imports",
     "auto_processor",
@@ -38,6 +39,8 @@ REQUIRED_SURFACES = (
     "generation",
     "bnb_config_without_bnb",
     "project_model_loader",
+    "snapshot_download_keywords",
+    "langid_import",
 )
 _ALLOWED_RESULT_KEYS = {
     "schema_version",
@@ -45,6 +48,8 @@ _ALLOWED_RESULT_KEYS = {
     "python",
     "transformers",
     "torch",
+    "huggingface_hub",
+    "deprecated_snapshot_keywords",
     "command",
     "result",
     "surfaces",
@@ -74,6 +79,7 @@ _SAFE_INHERITED_ENV_KEYS = (
     "WINDIR",
 )
 _SAFE_CATEGORY = re.compile(r"^[A-Z][A-Z0-9_]*$")
+_DISTRIBUTION_VERSION = re.compile(r"\d+(?:\.\d+){1,3}(?:[a-z]+\d+)?(?:\+[a-z0-9.]+)?", re.I)
 _WINDOWS_ABSOLUTE_PATH = re.compile(r"[A-Za-z]:[\\/]")
 
 
@@ -108,13 +114,16 @@ def matrix_rows() -> tuple[MatrixRow, ...]:
     )
 
 
-def _matrix_root(repo_root: Path) -> Path:
-    return (Path(repo_root).resolve() / MATRIX_RELATIVE_ROOT).resolve()
+def _matrix_path(repo_root: Path, *parts: str | Path) -> Path:
+    path = Path(repo_root).resolve().joinpath(MATRIX_RELATIVE_ROOT, *parts)
+    if path.resolve() != path:
+        raise MatrixValidationError("MATRIX_PATH_REDIRECTED")
+    return path
 
 
 def resolve_output_path(repo_root: Path, requested: str | os.PathLike[str]) -> Path:
     repo_root = Path(repo_root).resolve()
-    root = _matrix_root(repo_root)
+    root = _matrix_path(repo_root)
     requested_path = Path(requested)
     if not requested_path.is_absolute():
         requested_path = repo_root / requested_path
@@ -126,7 +135,7 @@ def resolve_output_path(repo_root: Path, requested: str | os.PathLike[str]) -> P
 
 def build_matrix_environment(repo_root: Path, *, probe_offline: bool) -> dict[str, str]:
     repo_root = Path(repo_root).resolve()
-    root = _matrix_root(repo_root)
+    root = _matrix_path(repo_root)
     environment = {
         key: os.environ[key]
         for key in _SAFE_INHERITED_ENV_KEYS
@@ -137,6 +146,7 @@ def build_matrix_environment(repo_root: Path, *, probe_offline: bool) -> dict[st
             "CONDA_PKGS_DIRS": str(root / "cache" / "conda-pkgs"),
             "CONDA_ENVS_PATH": str(root / "conda-envs"),
             "PIP_CACHE_DIR": str(root / "cache" / "pip"),
+            "PIP_CONFIG_FILE": os.devnull,
             "PIP_DISABLE_PIP_VERSION_CHECK": "1",
             "PIP_NO_INPUT": "1",
             "HF_HOME": str(root / "cache" / "huggingface"),
@@ -152,12 +162,13 @@ def build_matrix_environment(repo_root: Path, *, probe_offline: bool) -> dict[st
             "LOCALAPPDATA": str(root / "home" / "AppData" / "Local"),
             "CONDARC": str(root / "config" / "condarc"),
             "PYTHONUTF8": "1",
+            "PYTHONDONTWRITEBYTECODE": "1",
             "TOKENIZERS_PARALLELISM": "false",
             "HF_HUB_DISABLE_TELEMETRY": "1",
             "DO_NOT_TRACK": "1",
-            "USERNAME": "tg058",
-            "USER": "tg058",
-            "LOGNAME": "tg058",
+            "USERNAME": "tg075",
+            "USER": "tg075",
+            "LOGNAME": "tg075",
         }
     )
     if probe_offline:
@@ -167,7 +178,6 @@ def build_matrix_environment(repo_root: Path, *, probe_offline: bool) -> dict[st
 
 
 def _ensure_matrix_directories(repo_root: Path) -> None:
-    root = _matrix_root(repo_root)
     for relative in (
         Path("cache/conda-pkgs"),
         Path("cache/pip"),
@@ -183,8 +193,9 @@ def _ensure_matrix_directories(repo_root: Path) -> None:
         Path("home/AppData/Roaming"),
         Path("home/AppData/Local"),
         Path("config"),
+        Path("langid-wheels"),
     ):
-        (root / relative).mkdir(parents=True, exist_ok=True)
+        _matrix_path(repo_root, relative).mkdir(parents=True, exist_ok=True)
 
 
 def _python_executable(prefix: Path, *, venv: bool) -> Path:
@@ -239,12 +250,11 @@ def _installed_version(python: Path, distribution: str, environment: dict[str, s
 
 
 def _prepare_base(repo_root: Path, python_version: str) -> Path:
-    root = _matrix_root(repo_root)
     environment = build_matrix_environment(repo_root, probe_offline=False)
     conda = shutil.which("conda", path=environment.get("PATH"))
     if not conda:
         raise MatrixSetupError("CONDA_UNAVAILABLE")
-    prefix = root / "bases" / f"py{python_version.replace('.', '')}"
+    prefix = _matrix_path(repo_root, "bases", f"py{python_version.replace('.', '')}")
     python = _python_executable(prefix, venv=False)
 
     if not python.is_file():
@@ -288,13 +298,35 @@ def _prepare_base(repo_root: Path, python_version: str) -> Path:
     torch_version = _installed_version(python, "torch", environment)
     if torch_version is None or not torch_version.startswith(TORCH_VERSION):
         raise MatrixSetupError("TORCH_VERSION_MISMATCH")
+    if python_version == "3.14":
+        _prepare_langid(repo_root, python, environment)
     return prefix
 
 
+def _prepare_langid(repo_root: Path, python: Path, environment: dict[str, str]) -> None:
+    wheel_dir = _matrix_path(repo_root, "langid-wheels")
+    wheel_pattern = f"langid-{LANGID_VERSION}-*.whl"
+    wheels = list(wheel_dir.glob(wheel_pattern))
+    if not wheels:
+        _run_setup(
+            [str(python), "-m", "pip", "wheel", "--no-cache-dir", "--no-deps",
+             "--no-binary=langid", "--wheel-dir", str(wheel_dir), f"langid=={LANGID_VERSION}"],
+            environment,
+            "LANGID_SOURCE_BUILD_FAILURE",
+        )
+        wheels = list(wheel_dir.glob(wheel_pattern))
+    if len(wheels) != 1 or wheels[0].resolve() != wheels[0] or not wheels[0].is_file():
+        raise MatrixSetupError("LANGID_WHEEL_INVALID")
+    _run_setup(
+        [str(python), "-m", "pip", "install", "--no-index", "--no-deps", "--force-reinstall", str(wheels[0])],
+        environment,
+        "LANGID_WHEEL_INSTALL_FAILURE",
+    )
+
+
 def _prepare_lane(repo_root: Path, row: MatrixRow, base_prefix: Path) -> Path:
-    root = _matrix_root(repo_root)
     environment = build_matrix_environment(repo_root, probe_offline=False)
-    lane_prefix = root / "lanes" / row.lane_id
+    lane_prefix = _matrix_path(repo_root, "lanes", row.lane_id)
     base_python = _python_executable(base_prefix, venv=False)
     lane_python = _python_executable(lane_prefix, venv=True)
 
@@ -337,14 +369,25 @@ def _prepare_lane(repo_root: Path, row: MatrixRow, base_prefix: Path) -> Path:
     return lane_prefix
 
 
-def prepare_matrix(repo_root: Path) -> None:
+def prepare_matrix(repo_root: Path) -> dict[str, str]:
     _ensure_matrix_directories(repo_root)
-    bases = {
-        version: _prepare_base(repo_root, version)
-        for version in PYTHON_VERSIONS
-    }
+    bases = {}
+    base_failures = {}
+    failures = {}
+    for version in PYTHON_VERSIONS:
+        try:
+            bases[version] = _prepare_base(repo_root, version)
+        except MatrixSetupError as error:
+            base_failures[version] = error.category
     for row in matrix_rows():
-        _prepare_lane(repo_root, row, bases[row.python_version])
+        if row.python_version in base_failures:
+            failures[row.lane_id] = base_failures[row.python_version]
+            continue
+        try:
+            _prepare_lane(repo_root, row, bases[row.python_version])
+        except MatrixSetupError as error:
+            failures[row.lane_id] = error.category
+    return failures
 
 
 def _contains_private_content(value: Any) -> bool:
@@ -384,29 +427,55 @@ def validate_worker_result(row: MatrixRow, payload: Any) -> dict[str, Any]:
         raise MatrixValidationError("WORKER_SCHEMA_VERSION_MISMATCH")
     if payload["lane"] != row.lane_id:
         raise MatrixValidationError("WORKER_LANE_MISMATCH")
-    if not isinstance(payload["python"], str) or not payload["python"].startswith(
-        f"{row.python_version}."
+    passed = payload["result"] == "PASS"
+    python_version = payload["python"]
+    if not isinstance(python_version, str) or not _DISTRIBUTION_VERSION.fullmatch(python_version) or (
+        passed and not python_version.startswith(f"{row.python_version}.")
     ):
         raise MatrixValidationError("WORKER_PYTHON_VERSION_MISMATCH")
-    if payload["transformers"] != row.transformers_version:
+    transformers = payload["transformers"]
+    if (passed and transformers != row.transformers_version) or (
+        transformers is not None and (
+            not isinstance(transformers, str) or not _DISTRIBUTION_VERSION.fullmatch(transformers)
+        )
+    ):
         raise MatrixValidationError("WORKER_TRANSFORMERS_VERSION_MISMATCH")
-    if not isinstance(payload["torch"], str) or not payload["torch"].startswith(TORCH_VERSION):
+    torch = payload["torch"]
+    if (passed and (not isinstance(torch, str) or torch.split("+", 1)[0] != TORCH_VERSION)) or (
+        torch is not None and (not isinstance(torch, str) or not _DISTRIBUTION_VERSION.fullmatch(torch))
+    ):
         raise MatrixValidationError("WORKER_TORCH_VERSION_MISMATCH")
+    hub = payload["huggingface_hub"]
+    if (passed or hub is not None) and (
+        not isinstance(hub, str) or not _DISTRIBUTION_VERSION.fullmatch(hub)
+    ):
+        raise MatrixValidationError("WORKER_HUB_VERSION_INVALID")
     if payload["command"] != "python scripts/transformers_matrix_probe.py":
         raise MatrixValidationError("WORKER_COMMAND_MISMATCH")
     surfaces = payload["surfaces"]
     if not isinstance(surfaces, dict) or tuple(surfaces) != REQUIRED_SURFACES:
         raise MatrixValidationError("WORKER_SURFACE_SCHEMA_MISMATCH")
-    if any(value not in {"PASS", "FAIL", "SKIP"} for value in surfaces.values()):
+    if any(value not in ("PASS", "FAIL", "SKIP", "N/A") for value in surfaces.values()):
         raise MatrixValidationError("WORKER_SURFACE_RESULT_INVALID")
-    if payload["result"] == "PASS":
-        if any(value != "PASS" for value in surfaces.values()) or payload["error_category"] is not None:
+    non_applicable = {"langid_import"} if row.python_version != "3.14" else set()
+    if {name for name, value in surfaces.items() if value == "N/A"} != non_applicable:
+        raise MatrixValidationError("WORKER_SURFACE_APPLICABILITY_INVALID")
+    deprecated = payload["deprecated_snapshot_keywords"]
+    if surfaces["snapshot_download_keywords"] == "PASS":
+        if (not isinstance(deprecated, dict)
+                or set(deprecated) != {"local_dir_use_symlinks", "resume_download"}
+                or any(type(value) is not bool for value in deprecated.values())):
+            raise MatrixValidationError("WORKER_SNAPSHOT_KEYWORDS_INVALID")
+    elif deprecated is not None:
+        raise MatrixValidationError("WORKER_SNAPSHOT_KEYWORDS_UNVERIFIED")
+    if passed:
+        if any(value not in {"PASS", "N/A"} for value in surfaces.values()) or payload["error_category"] is not None:
             raise MatrixValidationError("WORKER_FALSE_PASS")
     elif payload["result"] == "FAIL":
         category = payload["error_category"]
         if not isinstance(category, str) or not _SAFE_CATEGORY.fullmatch(category):
             raise MatrixValidationError("WORKER_FAILURE_CATEGORY_INVALID")
-        if all(value == "PASS" for value in surfaces.values()):
+        if "FAIL" not in surfaces.values():
             raise MatrixValidationError("WORKER_FAILURE_WITHOUT_SURFACE")
     else:
         raise MatrixValidationError("WORKER_RESULT_INVALID")
@@ -422,14 +491,17 @@ def validate_aggregate(rows: Iterable[MatrixRow], payloads: list[dict[str, Any]]
 
 def format_matrix_table(payloads: list[dict[str, Any]]) -> str:
     lines = [
-        "| Lane | Python | Transformers | PyTorch | Surfaces | Result |",
-        "| --- | --- | --- | --- | ---: | --- |",
+        "| Lane | Python | Transformers | PyTorch | HF Hub | Surfaces | Result |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
     ]
     for payload in payloads:
-        passed = sum(value == "PASS" for value in payload["surfaces"].values())
+        surfaces = ", ".join(f"{name}={status}" for name, status in payload["surfaces"].items())
+        result = payload["result"]
+        if payload["error_category"]:
+            result += f" ({payload['error_category']})"
         lines.append(
-            f"| {payload['lane']} | {payload['python']} | {payload['transformers']} | "
-            f"{payload['torch']} | {passed}/{len(REQUIRED_SURFACES)} | {payload['result']} |"
+            f"| {payload['lane']} | {payload['python'] or '-'} | {payload['transformers'] or '-'} | "
+            f"{payload['torch'] or '-'} | {payload['huggingface_hub'] or '-'} | {surfaces} | {result} |"
         )
     return "\n".join(lines)
 
@@ -445,7 +517,7 @@ def write_aggregate(repo_root: Path, output: Path, aggregate: dict[str, Any]) ->
         encoding="utf-8",
         newline="\n",
         dir=output.parent,
-        prefix=".tg058-",
+        prefix=".tg075-",
         suffix=".json.tmp",
         delete=False,
     ) as handle:
@@ -457,12 +529,16 @@ def write_aggregate(repo_root: Path, output: Path, aggregate: dict[str, Any]) ->
 def _failure_payload(row: MatrixRow, category: str) -> dict[str, Any]:
     surfaces = {surface: "SKIP" for surface in REQUIRED_SURFACES}
     surfaces[REQUIRED_SURFACES[0]] = "FAIL"
+    if row.python_version != "3.14":
+        surfaces["langid_import"] = "N/A"
     return {
         "schema_version": RESULT_SCHEMA_VERSION,
         "lane": row.lane_id,
-        "python": f"{row.python_version}.0",
-        "transformers": row.transformers_version,
-        "torch": TORCH_VERSION,
+        "python": None,
+        "transformers": None,
+        "torch": None,
+        "huggingface_hub": None,
+        "deprecated_snapshot_keywords": None,
         "command": "python scripts/transformers_matrix_probe.py",
         "result": "FAIL",
         "surfaces": surfaces,
@@ -471,11 +547,10 @@ def _failure_payload(row: MatrixRow, category: str) -> dict[str, Any]:
 
 
 def run_lane(repo_root: Path, row: MatrixRow) -> dict[str, Any]:
-    root = _matrix_root(repo_root)
-    lane_python = _python_executable(root / "lanes" / row.lane_id, venv=True)
+    lane_python = _python_executable(_matrix_path(repo_root, "lanes", row.lane_id), venv=True)
     if not lane_python.is_file():
         return _failure_payload(row, "LANE_MISSING")
-    work_dir = root / "work" / row.lane_id
+    work_dir = _matrix_path(repo_root, "work", row.lane_id)
     work_dir.mkdir(parents=True, exist_ok=True)
     command = [
         str(lane_python),
@@ -515,14 +590,21 @@ def run_lane(repo_root: Path, row: MatrixRow) -> dict[str, Any]:
         return _failure_payload(row, "WORKER_PROCESS_FAILURE")
     try:
         payload = json.loads(completed.stdout.strip())
-        return validate_worker_result(row, payload)
+        payload = validate_worker_result(row, payload)
+        if (completed.returncode == 0) != (payload["result"] == "PASS"):
+            raise MatrixValidationError("WORKER_EXIT_STATUS_MISMATCH")
+        return payload
     except (json.JSONDecodeError, MatrixValidationError):
         return _failure_payload(row, "WORKER_OUTPUT_INVALID")
 
 
-def verify_matrix(repo_root: Path) -> tuple[list[dict[str, Any]], bool]:
+def verify_matrix(repo_root: Path, setup_failures: dict[str, str] | None = None) -> tuple[list[dict[str, Any]], bool]:
     rows = matrix_rows()
-    payloads = [run_lane(repo_root, row) for row in rows]
+    failures = setup_failures or {}
+    payloads = [
+        _failure_payload(row, failures[row.lane_id]) if row.lane_id in failures else run_lane(repo_root, row)
+        for row in rows
+    ]
     validate_aggregate(rows, payloads)
     return payloads, all(payload["result"] == "PASS" for payload in payloads)
 
@@ -537,7 +619,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--output",
         default=str(MATRIX_RELATIVE_ROOT / "results.json"),
-        help="Aggregate JSON path; must remain under .tmp/tg058/.",
+        help="Aggregate JSON path; must remain under .tmp/tg075/.",
     )
     return parser.parse_args(argv)
 
@@ -547,9 +629,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         output = resolve_output_path(REPO_ROOT, args.output)
         _ensure_matrix_directories(REPO_ROOT)
-        if args.prepare:
-            prepare_matrix(REPO_ROOT)
-        payloads, passed = verify_matrix(REPO_ROOT)
+        setup_failures = prepare_matrix(REPO_ROOT) if args.prepare else None
+        payloads, passed = verify_matrix(REPO_ROOT, setup_failures)
         aggregate = {
             "schema_version": RESULT_SCHEMA_VERSION,
             "matrix": {
@@ -564,11 +645,11 @@ def main(argv: list[str] | None = None) -> int:
         print(format_matrix_table(payloads))
         return 0 if passed else 1
     except MatrixSetupError as error:
-        print(f"TG058_MATRIX_SETUP_FAILURE:{error.category}", file=sys.stderr)
+        print(f"TG075_MATRIX_SETUP_FAILURE:{error.category}", file=sys.stderr)
         return 2
     except MatrixValidationError as error:
         category = str(error) if _SAFE_CATEGORY.fullmatch(str(error)) else "MATRIX_VALIDATION_FAILURE"
-        print(f"TG058_MATRIX_VALIDATION_FAILURE:{category}", file=sys.stderr)
+        print(f"TG075_MATRIX_VALIDATION_FAILURE:{category}", file=sys.stderr)
         return 3
 
 

@@ -971,9 +971,7 @@ def ensure_model_downloaded(
         snapshot_download(
             repo_id=repo_id,
             local_dir=local_dir,
-            local_dir_use_symlinks=False,  # Windows-friendly
             revision=revision,
-            resume_download=True,  # TG-027: Resume partial downloads
         )
     
     print(f"[TranslateGemma] Downloading {repo_id} to configured model cache...")

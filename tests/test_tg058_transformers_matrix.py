@@ -3,9 +3,11 @@ import io
 import json
 import sys
 import tempfile
+import types
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -32,17 +34,20 @@ class TransformersMatrixContractTests(unittest.TestCase):
             "scripts/transformers_matrix_probe.py",
         )
 
-    def test_frozen_matrix_has_exact_six_rows(self):
+    def test_frozen_matrix_has_exact_nine_rows(self):
         rows = self.orchestrator.matrix_rows()
 
-        self.assertEqual(self.orchestrator.PYTHON_VERSIONS, ("3.12", "3.13"))
+        self.assertEqual(self.orchestrator.PYTHON_VERSIONS, ("3.12", "3.13", "3.14"))
         self.assertEqual(
             self.orchestrator.TRANSFORMERS_VERSIONS,
-            ("4.57.3", "5.0.0", "5.14.1"),
+            ("4.57.3", "5.0.0", "5.25.1"),
         )
         self.assertEqual(self.orchestrator.TORCH_VERSION, "2.10.0")
-        self.assertEqual(len(rows), 6)
-        self.assertEqual(len({row.lane_id for row in rows}), 6)
+        self.assertEqual(len(rows), 9)
+        self.assertEqual(
+            {row.lane_id: (row.python_version, row.transformers_version) for row in rows},
+            self.worker._EXPECTED_LANES,
+        )
         self.assertEqual(
             {(row.python_version, row.transformers_version) for row in rows},
             {
@@ -52,8 +57,8 @@ class TransformersMatrixContractTests(unittest.TestCase):
             },
         )
 
-    def test_output_path_is_restricted_to_tg058_temp_root(self):
-        matrix_root = REPO_ROOT / ".tmp" / "tg058"
+    def test_output_path_is_restricted_to_tg075_temp_root(self):
+        matrix_root = REPO_ROOT / ".tmp" / "tg075"
         allowed = self.orchestrator.resolve_output_path(
             REPO_ROOT, matrix_root / "custom" / "matrix.json"
         )
@@ -67,9 +72,13 @@ class TransformersMatrixContractTests(unittest.TestCase):
             self.orchestrator.resolve_output_path(
                 REPO_ROOT, matrix_root / ".." / "escaped.json"
             )
+        with self.assertRaises(self.orchestrator.MatrixValidationError):
+            self.orchestrator.resolve_output_path(
+                REPO_ROOT, REPO_ROOT / ".tmp" / "tg058" / "results.json"
+            )
 
     def test_cache_environment_is_repo_local_and_offline_for_probe(self):
-        matrix_root = (REPO_ROOT / ".tmp" / "tg058").resolve()
+        matrix_root = (REPO_ROOT / ".tmp" / "tg075").resolve()
         environment = self.orchestrator.build_matrix_environment(
             REPO_ROOT, probe_offline=True
         )
@@ -96,18 +105,22 @@ class TransformersMatrixContractTests(unittest.TestCase):
         self.assertEqual(environment["HF_HUB_OFFLINE"], "1")
         self.assertEqual(environment["TRANSFORMERS_OFFLINE"], "1")
         self.assertEqual(environment["HF_HUB_DISABLE_TELEMETRY"], "1")
+        self.assertEqual(environment["PYTHONDONTWRITEBYTECODE"], "1")
 
     def _passing_payload(self, row):
         return {
-            "schema_version": 1,
+            "schema_version": 2,
             "lane": row.lane_id,
             "python": f"{row.python_version}.9",
             "transformers": row.transformers_version,
             "torch": "2.10.0+cpu",
+            "huggingface_hub": "0.36.2",
+            "deprecated_snapshot_keywords": {"local_dir_use_symlinks": False, "resume_download": True},
             "command": "python scripts/transformers_matrix_probe.py",
             "result": "PASS",
             "surfaces": {
-                surface: "PASS" for surface in self.worker.REQUIRED_SURFACES
+                surface: "N/A" if surface == "langid_import" and row.python_version != "3.14" else "PASS"
+                for surface in self.worker.REQUIRED_SURFACES
             },
             "error_category": None,
         }
@@ -132,6 +145,14 @@ class TransformersMatrixContractTests(unittest.TestCase):
         wrong_version["transformers"] = "5.14.0"
         mutations.append(wrong_version)
 
+        missing_hub_version = self._passing_payload(row)
+        missing_hub_version["huggingface_hub"] = None
+        mutations.append(missing_hub_version)
+
+        invalid_keyword = self._passing_payload(row)
+        invalid_keyword["deprecated_snapshot_keywords"]["resume_download"] = "true"
+        mutations.append(invalid_keyword)
+
         wrong_lane = self._passing_payload(row)
         wrong_lane["lane"] = "duplicate-lane"
         mutations.append(wrong_lane)
@@ -152,6 +173,60 @@ class TransformersMatrixContractTests(unittest.TestCase):
         with self.assertRaises(self.orchestrator.MatrixValidationError):
             self.orchestrator.validate_worker_result(row, "{malformed-json-payload")
 
+    def test_python_314_cannot_pass_without_langid(self):
+        row = self.orchestrator.matrix_rows()[-1]
+        payload = self._passing_payload(row)
+        payload["surfaces"]["langid_import"] = "N/A"
+
+        with self.assertRaisesRegex(self.orchestrator.MatrixValidationError, "APPLICABILITY"):
+            self.orchestrator.validate_worker_result(row, payload)
+
+    def test_keyword_probe_binds_the_installed_function_without_executing_it(self):
+        hub = types.ModuleType("huggingface_hub")
+
+        def snapshot_download(repo_id, *, local_dir=None, revision=None, resume_download=None):
+            self.fail("The keyword probe must never execute a download.")
+
+        hub.snapshot_download = snapshot_download
+        context = {}
+        with patch.dict(sys.modules, {"huggingface_hub": hub}):
+            self.worker._probe_snapshot_download_keywords(context)
+
+        self.assertEqual(context["deprecated_snapshot_keywords"], {
+            "local_dir_use_symlinks": False, "resume_download": True,
+        })
+
+    def test_setup_failure_retains_every_row_and_never_reuses_failed_lanes(self):
+        orchestrator = self.orchestrator
+        rows = orchestrator.matrix_rows()
+
+        def prepare_base(_root, python_version):
+            if python_version == "3.14":
+                raise orchestrator.MatrixSetupError("LANGID_SOURCE_BUILD_FAILURE")
+            return Path(python_version)
+
+        def prepare_lane(_root, row, _base):
+            if row == rows[0]:
+                raise orchestrator.MatrixSetupError("TRANSFORMERS_SETUP_FAILURE")
+
+        with patch.object(orchestrator, "_ensure_matrix_directories"), patch.object(
+            orchestrator, "_prepare_base", side_effect=prepare_base
+        ), patch.object(orchestrator, "_prepare_lane", side_effect=prepare_lane) as prepare:
+            failures = orchestrator.prepare_matrix(REPO_ROOT)
+        self.assertEqual(prepare.call_count, 6)
+        self.assertEqual(set(failures), {row.lane_id for row in (rows[0], *rows[-3:])})
+
+        with patch.object(
+            orchestrator, "run_lane", side_effect=lambda _root, row: self._passing_payload(row)
+        ) as probe:
+            payloads, passed = orchestrator.verify_matrix(REPO_ROOT, failures)
+
+        self.assertFalse(passed)
+        self.assertEqual(len(payloads), 9)
+        self.assertEqual(probe.call_count, 5)
+        self.assertIsNone(payloads[0]["transformers"])
+        self.assertEqual(payloads[-1]["error_category"], "LANGID_SOURCE_BUILD_FAILURE")
+
     def test_missing_lane_returns_categorized_failure_without_starting_worker(self):
         missing_row = self.orchestrator.MatrixRow("9.99", "9.99.9")
 
@@ -164,7 +239,7 @@ class TransformersMatrixContractTests(unittest.TestCase):
     def test_privacy_validator_rejects_paths_tracebacks_and_raw_errors(self):
         row = self.orchestrator.matrix_rows()[0]
         forbidden_values = (
-            str(REPO_ROOT / ".tmp" / "tg058" / "private-file"),
+            str(REPO_ROOT / ".tmp" / "tg075" / "private-file"),
             "Traceback (most recent call last):",
             "token=private-fixture",
             "https://private.invalid.example",
@@ -202,7 +277,8 @@ class TransformersMatrixContractTests(unittest.TestCase):
         self.assertNotIn(str(REPO_ROOT), table)
         self.assertNotIn(str(REPO_ROOT), serialized)
         self.assertIn("py312-tf4.57.3", table)
-        self.assertIn("py313-tf5.14.1", table)
+        self.assertIn("py314-tf5.25.1", table)
+        self.assertIn("langid_import=PASS", table)
 
     def test_worker_failure_categories_never_include_exception_content(self):
         marker = "private-exception-content"
@@ -221,7 +297,7 @@ class TransformersMatrixContractTests(unittest.TestCase):
 
     def test_worker_cleanup_target_is_exact_fixed_lane_directory(self):
         lane = "py312-tf4.57.3"
-        expected = REPO_ROOT / ".tmp" / "tg058" / "work" / lane
+        expected = REPO_ROOT / ".tmp" / "tg075" / "work" / lane
 
         self.assertEqual(
             self.worker.resolve_work_dir(REPO_ROOT, lane, expected),
