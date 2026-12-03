@@ -914,7 +914,7 @@ def ensure_model_downloaded(
             return (
                 "auth",
                 "This model may be gated or require authentication. "
-                "Accept the license on Hugging Face and set `HF_TOKEN` (or `HUGGINGFACE_HUB_TOKEN`), then retry.",
+                "Accept the license on Hugging Face and set `HF_TOKEN` (or `HUGGING_FACE_HUB_TOKEN`), then retry.",
             )
 
         # Disk / permissions
@@ -959,7 +959,7 @@ def ensure_model_downloaded(
                 "or in regions where `huggingface.co` is blocked (e.g. some China networks). "
                 "Options:\n"
                 "- Configure a proxy: set `HTTP_PROXY` / `HTTPS_PROXY`\n"
-                "- Use a mirror endpoint (community): set `HF_ENDPOINT` (or `HUGGINGFACE_HUB_ENDPOINT`) to a mirror URL\n"
+                "- Use a mirror endpoint (community): set `HF_ENDPOINT` to a mirror URL\n"
                 "- Offline: download the model on another machine and copy files into the cache dir, then restart ComfyUI",
             )
 
@@ -1049,18 +1049,20 @@ def ensure_model_downloaded(
             "1. Visit the model page on Hugging Face and accept the license terms\n"
             "2. Authenticate with Hugging Face (one of):\n"
             "   - Run: hf auth login\n"
-            "   - Or set: HF_TOKEN=your_token_here (or HUGGINGFACE_HUB_TOKEN)\n"
+            "   - Or set: HF_TOKEN=your_token_here (or HUGGING_FACE_HUB_TOKEN)\n"
             "3. Restart ComfyUI"
         ) from None
 
-    # Generic / network / disk
-    endpoint = os.environ.get("HF_ENDPOINT") or os.environ.get("HUGGINGFACE_HUB_ENDPOINT") or ""
+    # IMPORTANT: report endpoint presence only. The unsupported alias cannot activate a mirror.
+    endpoint = os.environ.get("HF_ENDPOINT")
     proxy_http = os.environ.get("HTTP_PROXY") or os.environ.get("http_proxy") or ""
     proxy_https = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy") or ""
 
     extra_lines = []
     if endpoint:
         extra_lines.append("- Custom HF endpoint configured")
+    elif os.environ.get("HUGGINGFACE_HUB_ENDPOINT"):
+        extra_lines.append("- HUGGINGFACE_HUB_ENDPOINT is not read by huggingface_hub. Use HF_ENDPOINT.")
     if proxy_http or proxy_https:
         extra_lines.append("- Proxy configured via HTTP(S)_PROXY")
 
@@ -1184,7 +1186,7 @@ def _raise_auth_error(repo_id: str):
         "1. Visit the model page on Hugging Face and accept the license terms\n"
         "2. Authenticate with Hugging Face (one of):\n"
         "   - Run: hf auth login\n"
-        "   - Or set: HF_TOKEN=your_token_here (or HUGGINGFACE_HUB_TOKEN)\n"
+        "   - Or set: HF_TOKEN=your_token_here (or HUGGING_FACE_HUB_TOKEN)\n"
         "3. Restart ComfyUI"
     ) from None
 
