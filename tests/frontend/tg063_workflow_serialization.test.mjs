@@ -59,7 +59,7 @@ test("dual-field fixtures preserve the legacy array and exact named values", asy
 	}
 });
 
-test("1.49.2+ named restore is order-independent while legacy remains usable", async () => {
+test("named restore is order-independent and agrees with positional restore", async () => {
 	const reorderedNames = [...WIDGET_NAMES].reverse();
 	for (const name of WORKFLOW_FILES) {
 		const node = await loadNode(name);

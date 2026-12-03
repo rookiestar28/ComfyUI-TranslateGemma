@@ -313,7 +313,7 @@ ComfyUI can expose the JSON files in [`example_workflows/`](example_workflows/) 
 - [`image_translation_explicit_source.json`](example_workflows/image_translation_explicit_source.json): image translation template; connect an `IMAGE` input and keep `source_language` explicit.
 - [`long_text_segmented.json`](example_workflows/long_text_segmented.json): paragraph-by-paragraph long text translation.
 
-The shipped templates retain positional widget values for older frontends and include equivalent named values for newer save/restore paths. They do not require a workflow migration.
+The shipped templates store equivalent positional and named widget values. They restore the same values with either mode and require no workflow migration.
 
 ## Usage Notes
 

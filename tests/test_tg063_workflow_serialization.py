@@ -1,8 +1,16 @@
+import ast
 import json
 import re
+import shutil
+import subprocess
+import sys
 import tomllib
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from scripts.verify_workflow_compat import WIDGET_NAMES
+from test_tg064_advanced_inputs import _option_dict, _schema_sections
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -132,9 +140,41 @@ class WorkflowSerializationTests(unittest.TestCase):
                 self.assertIsNone(private_url.search(payload))
                 self.assertIsNone(validation_id.search(payload))
 
-    def test_targeted_verifier_exists(self):
+    def test_verifier_widget_order_matches_backend_input_declaration(self):
+        widget_names = tuple(
+            name
+            for section in _schema_sections().values()
+            for name, spec in section.items()
+            if not ast.literal_eval(_option_dict(spec).get("forceInput", ast.Constant(False)))
+        )
+        self.assertEqual(widget_names, EXPECTED_WIDGET_NAMES)
+        self.assertEqual(widget_names, WIDGET_NAMES)
+
+    def test_verifier_rejects_a_divergent_named_value_in_a_scratch_template(self):
         verifier = ROOT / "scripts" / "verify_workflow_compat.py"
-        self.assertTrue(verifier.is_file())
+        with TemporaryDirectory(dir=ROOT) as scratch:
+            scratch_workflows = Path(scratch) / "workflows"
+            shutil.copytree(WORKFLOW_DIR, scratch_workflows)
+            scratch_template = scratch_workflows / WORKFLOW_FILES[0]
+            workflow = json.loads(scratch_template.read_text(encoding="utf-8"))
+            named = workflow["nodes"][0]["widgets_values_named"]
+            self.assertIsInstance(named["keep_model_loaded"], bool)
+            named["keep_model_loaded"] = not named["keep_model_loaded"]
+            scratch_template.write_text(json.dumps(workflow), encoding="utf-8")
+
+            result = subprocess.run(
+                [sys.executable, str(verifier), str(scratch_workflows)],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(
+            f"{WORKFLOW_FILES[0]}: named and positional widget values differ", result.stderr
+        )
 
     def test_release_metadata_includes_public_workflow_templates(self):
         manifest = (ROOT / "MANIFEST.in").read_text(encoding="utf-8")
