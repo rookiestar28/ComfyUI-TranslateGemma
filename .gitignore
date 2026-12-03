@@ -29,6 +29,10 @@ RE*/
 ROA*.md
 roa*.md
 AG*.md
+.claude/settings.local.json
+
+# Runtime debug artifacts (`debug=true` image previews may contain user images)
+debug/
 
 # Secrets and local environment
 .env
