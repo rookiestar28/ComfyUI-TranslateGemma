@@ -58,7 +58,9 @@ class HuggingFaceEnvironmentGuidanceTests(unittest.TestCase):
         for message in (download_message, str(raised.exception)):
             self.assertIn("HF_TOKEN", message)
             self.assertIn("HUGGING_FACE_HUB_TOKEN", message)
-        self.assertNotIn("HUGGINGFACE_HUB_TOKEN", LOADER_PATH.read_text(encoding="utf-8"))
+        for module_path in (LOADER_PATH, LOADER_PATH.with_name("hf_load_policy.py"),
+                            LOADER_PATH.with_name("model_storage.py")):
+            self.assertNotIn("HUGGINGFACE_HUB_TOKEN", module_path.read_text(encoding="utf-8"))
 
     def test_endpoint_guidance_distinguishes_recognized_and_ignored_variables(self):
         for config, recognized, ignored in (

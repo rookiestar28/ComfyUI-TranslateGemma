@@ -5,6 +5,7 @@ from importlib import import_module
 from importlib.machinery import ModuleSpec
 from importlib.util import module_from_spec
 from pathlib import Path
+from unittest.mock import patch
 from uuid import uuid4
 
 
@@ -38,3 +39,13 @@ def repository_importer(test_case, source_root=REPOSITORY_ROOT):
 
 def load_model_loader(test_case):
     return repository_importer(test_case)("utils.model_loader")
+
+
+def expect_collaborator_calls(test_case, owner, *, called=(), uncalled=()):
+    """Assert that an already-installed fake is reached through its consumer."""
+    for name in called:
+        spy = test_case.enterContext(patch.object(owner, name, wraps=getattr(owner, name)))
+        test_case.addCleanup(spy.assert_called)
+    for name in uncalled:
+        spy = test_case.enterContext(patch.object(owner, name, wraps=getattr(owner, name)))
+        test_case.addCleanup(spy.assert_not_called)

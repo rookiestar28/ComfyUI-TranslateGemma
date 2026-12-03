@@ -6,9 +6,10 @@ import traceback
 import types
 import unittest
 from contextlib import redirect_stdout
+from unittest.mock import Mock
 from pathlib import Path
 
-from support.repository_modules import load_model_loader
+from support.repository_modules import expect_collaborator_calls, load_model_loader
 
 
 _POLICY_ENV = (
@@ -133,7 +134,7 @@ class RemoteCodePolicyTests(unittest.TestCase):
             else:
                 os.environ[name] = value
 
-    def _load_module(self):
+    def _load_module(self, *, reaches_model=False):
         module = load_model_loader(self)
 
         module.resolve_device_override = lambda _option: {
@@ -148,10 +149,20 @@ class RemoteCodePolicyTests(unittest.TestCase):
         )
         module.get_torch_dtype = lambda _device: "float32"
         module._check_bnb_availability = lambda _quantization, _device: None
-        module._tg056_real_ensure_model_downloaded = module.ensure_model_downloaded
         module.ensure_model_downloaded = lambda _repo_id, _cache_dir, _revision: None
         module._is_snapshot_complete = lambda _cache_dir, debug=False: (False, [])
         module.get_cuda_device_context = lambda _device: contextlib.nullcontext()
+        expect_collaborator_calls(self, module, called=(
+            "resolve_device_override", "get_model_path", "get_torch_dtype", "_check_bnb_availability",
+            "ensure_model_downloaded", "_is_snapshot_complete",
+        ))
+        self.addCleanup(lambda: self.assertTrue(module.AutoProcessor.calls))
+        if reaches_model:
+            expect_collaborator_calls(self, module, called=("get_cuda_device_context",))
+            self.addCleanup(lambda: self.assertTrue(module.AutoModelForImageTextToText.calls))
+        else:
+            expect_collaborator_calls(self, module, uncalled=("get_cuda_device_context",))
+            self.addCleanup(lambda: self.assertEqual(module.AutoModelForImageTextToText.calls, []))
         return module
 
     @staticmethod
@@ -211,7 +222,7 @@ class RemoteCodePolicyTests(unittest.TestCase):
         os.environ["TRANSLATEGEMMA_REMOTE_CODE_ALLOWLIST"] = (
             "google/translategemma-4b-it,example/other"
         )
-        module = self._load_module()
+        module = self._load_module(reaches_model=True)
         processor = object()
         processor_loader = _SequenceLoader(self._remote_code_required_error(), processor)
         model = _Model()
@@ -247,7 +258,7 @@ class RemoteCodePolicyTests(unittest.TestCase):
 
     def test_safetensors_failure_does_not_enable_remote_code_or_pickle_by_default(self):
         os.environ["TRANSLATEGEMMA_ALLOW_REMOTE_CODE"] = "1"
-        module = self._load_module()
+        module = self._load_module(reaches_model=True)
         module.AutoProcessor = _SequenceLoader(object())
         model_loader = _SequenceLoader(
             OSError("No safetensors weights were found for this model"),
@@ -264,7 +275,7 @@ class RemoteCodePolicyTests(unittest.TestCase):
 
     def test_ordinary_model_error_never_retries_with_remote_code(self):
         os.environ["TRANSLATEGEMMA_ALLOW_REMOTE_CODE"] = "1"
-        module = self._load_module()
+        module = self._load_module(reaches_model=True)
         module.AutoProcessor = _SequenceLoader(object())
         model_loader = _SequenceLoader(RuntimeError("model configuration is invalid"), _Model())
         module.AutoModelForImageTextToText = model_loader
@@ -277,7 +288,7 @@ class RemoteCodePolicyTests(unittest.TestCase):
 
     def test_model_remote_code_retry_preserves_safetensors_requirement(self):
         os.environ["TRANSLATEGEMMA_ALLOW_REMOTE_CODE"] = "1"
-        module = self._load_module()
+        module = self._load_module(reaches_model=True)
         module.AutoProcessor = _SequenceLoader(object())
         model = _Model()
         model_loader = _SequenceLoader(self._remote_code_required_error(), model)
@@ -297,7 +308,7 @@ class RemoteCodePolicyTests(unittest.TestCase):
     def test_unsafe_weight_opt_in_retries_without_enabling_remote_code(self):
         os.environ["TRANSLATEGEMMA_ALLOW_REMOTE_CODE"] = "0"
         os.environ["TRANSLATEGEMMA_ALLOW_UNSAFE_WEIGHTS"] = "1"
-        module = self._load_module()
+        module = self._load_module(reaches_model=True)
         processor = object()
         module.AutoProcessor = _SequenceLoader(processor)
         model = _Model()
@@ -320,7 +331,7 @@ class RemoteCodePolicyTests(unittest.TestCase):
 
     def test_remote_code_without_revision_emits_pinning_guidance(self):
         os.environ["TRANSLATEGEMMA_ALLOW_REMOTE_CODE"] = "1"
-        module = self._load_module()
+        module = self._load_module(reaches_model=True)
         module.AutoProcessor = _SequenceLoader(self._remote_code_required_error(), object())
         module.AutoModelForImageTextToText = _SequenceLoader(_Model())
         output = io.StringIO()
@@ -334,7 +345,7 @@ class RemoteCodePolicyTests(unittest.TestCase):
 
     def test_revision_is_propagated_but_not_echoed_to_logs(self):
         os.environ["TRANSLATEGEMMA_ALLOW_REMOTE_CODE"] = "1"
-        module = self._load_module()
+        module = self._load_module(reaches_model=True)
         revision_marker = "private-revision-fixture"
         processor_loader = _SequenceLoader(self._remote_code_required_error(), object())
         module.AutoProcessor = processor_loader
@@ -382,7 +393,8 @@ class RemoteCodePolicyTests(unittest.TestCase):
         os.environ["TRANSLATEGEMMA_DOWNLOAD_RETRIES"] = "1"
         private_endpoint = "https://private.invalid.example"
         os.environ["HF_ENDPOINT"] = private_endpoint
-        module = self._load_module()
+        module = load_model_loader(self)
+        storage = sys.modules[module.ensure_model_downloaded.__module__]
         sensitive_marker = "hf_private_download_fixture"
         local_dir = str(Path.cwd() / ".tmp" / "private-download-cache")
 
@@ -393,14 +405,14 @@ class RemoteCodePolicyTests(unittest.TestCase):
                 f"timeout token={sensitive_marker} path={local_dir} endpoint={private_endpoint}"
             )
 
-        hub_stub.snapshot_download = fail_download
+        hub_stub.snapshot_download = Mock(side_effect=fail_download)
         sys.modules["huggingface_hub"] = hub_stub
-        module._is_snapshot_complete = lambda _path, debug=False: (False, ["config.json"])
+        storage._is_snapshot_complete = Mock(return_value=(False, ["config.json"]))
         output = io.StringIO()
 
         with redirect_stdout(output):
             try:
-                module._tg056_real_ensure_model_downloaded(
+                module.ensure_model_downloaded(
                     "google/translategemma-4b-it", local_dir, debug=True
                 )
             except RuntimeError as raised:
@@ -409,6 +421,8 @@ class RemoteCodePolicyTests(unittest.TestCase):
             else:  # pragma: no cover - assertion guard
                 self.fail("expected a safe download failure")
 
+        hub_stub.snapshot_download.assert_called_once()
+        storage._is_snapshot_complete.assert_called_once_with(local_dir, debug=True)
         combined = output.getvalue() + raised_message + formatted_traceback
         self.assertNotIn(sensitive_marker, combined)
         self.assertNotIn(local_dir, combined)
@@ -417,21 +431,23 @@ class RemoteCodePolicyTests(unittest.TestCase):
 
     def test_download_success_logs_do_not_expose_local_cache_path(self):
         os.environ["TRANSLATEGEMMA_DOWNLOAD_RETRIES"] = "1"
-        module = self._load_module()
+        module = load_model_loader(self)
+        storage = sys.modules[module.ensure_model_downloaded.__module__]
         local_dir = str(Path.cwd() / ".tmp" / "private-download-cache")
-        completeness = iter(((False, ["config.json"]), (True, [])))
-        module._is_snapshot_complete = lambda _path, debug=False: next(completeness)
+        storage._is_snapshot_complete = Mock(side_effect=((False, ["config.json"]), (True, [])))
 
         hub_stub = types.ModuleType("huggingface_hub")
-        hub_stub.snapshot_download = lambda **_kwargs: None
+        hub_stub.snapshot_download = Mock()
         sys.modules["huggingface_hub"] = hub_stub
         output = io.StringIO()
 
         with redirect_stdout(output):
-            result = module._tg056_real_ensure_model_downloaded(
+            result = module.ensure_model_downloaded(
                 "google/translategemma-4b-it", local_dir, debug=True
             )
 
+        hub_stub.snapshot_download.assert_called_once()
+        self.assertEqual(storage._is_snapshot_complete.call_count, 2)
         self.assertTrue(result)
         self.assertNotIn(local_dir, output.getvalue())
 

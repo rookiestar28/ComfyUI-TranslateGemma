@@ -5,8 +5,9 @@ import types
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import Mock
 
-from support.repository_modules import load_model_loader
+from support.repository_modules import expect_collaborator_calls, load_model_loader
 
 
 class _Device:
@@ -146,22 +147,24 @@ class PartialDeviceHelperTests(unittest.TestCase):
         comfy_pkg = types.ModuleType("comfy")
         model_management = types.ModuleType("comfy.model_management")
         for name, helper in helpers.items():
-            setattr(model_management, name, helper)
+            setattr(model_management, name, Mock(wraps=helper))
         comfy_pkg.model_management = model_management
         sys.modules["comfy"] = comfy_pkg
         sys.modules["comfy.model_management"] = model_management
         return model_management
 
-    def _install_partial_host(self):
-        return self._install_comfy_model_management(
-            get_torch_device=lambda: _Device("cuda", 0)
+    def _install_partial_host(self, *, uses_default):
+        management = self._install_comfy_model_management(get_torch_device=lambda: _Device("cuda", 0))
+        self.addCleanup(
+            management.get_torch_device.assert_called if uses_default else management.get_torch_device.assert_not_called
         )
+        return management
 
     def _load_module(self):
         return load_model_loader(self)
 
     def test_desktop_partial_helper_honors_explicit_cpu(self):
-        self._install_partial_host()
+        self._install_partial_host(uses_default=False)
         module = self._load_module()
 
         selection = module.resolve_device_override("cpu")
@@ -173,7 +176,7 @@ class PartialDeviceHelperTests(unittest.TestCase):
         self.assertIsNone(selection["warning"])
 
     def test_desktop_partial_helper_honors_valid_gpu_index(self):
-        self._install_partial_host()
+        self._install_partial_host(uses_default=False)
         module = self._load_module()
 
         selection = module.resolve_device_override("gpu:1")
@@ -185,7 +188,7 @@ class PartialDeviceHelperTests(unittest.TestCase):
         self.assertIsNone(selection["warning"])
 
     def test_desktop_partial_helper_keeps_host_default_and_fallback_options(self):
-        self._install_partial_host()
+        self._install_partial_host(uses_default=True)
         module = self._load_module()
 
         self.assertEqual(module.get_device_options(), ("default", "cpu", "gpu:0", "gpu:1"))
@@ -195,7 +198,7 @@ class PartialDeviceHelperTests(unittest.TestCase):
         self.assertEqual(selection["source"], "comfy")
 
     def test_modern_resolver_keeps_precedence_over_torch_fallback(self):
-        self._install_comfy_model_management(
+        management = self._install_comfy_model_management(
             get_gpu_device_options=lambda: ["default", "cpu", "gpu:0", "gpu:1"],
             get_torch_device=lambda: _Device("cuda", 0),
             resolve_gpu_device_option=lambda option: (
@@ -209,6 +212,9 @@ class PartialDeviceHelperTests(unittest.TestCase):
         self.assertEqual(selection["device"], "cuda:7")
         self.assertEqual(selection["effective"], "gpu:1")
         self.assertEqual(selection["source"], "comfy")
+        management.resolve_gpu_device_option.assert_called_once_with("gpu:1")
+        management.get_torch_device.assert_not_called()
+        management.get_gpu_device_options.assert_not_called()
 
     def test_failing_optional_helpers_fall_back_per_capability(self):
         def fail():
@@ -217,7 +223,7 @@ class PartialDeviceHelperTests(unittest.TestCase):
         def fail_resolver(_option):
             raise RuntimeError("private resolver failure marker")
 
-        self._install_comfy_model_management(
+        management = self._install_comfy_model_management(
             get_gpu_device_options=fail,
             get_torch_device=fail,
             resolve_gpu_device_option=fail_resolver,
@@ -229,10 +235,14 @@ class PartialDeviceHelperTests(unittest.TestCase):
         self.assertEqual(gpu_selection["device"], "cuda:1")
         self.assertIsNone(gpu_selection["warning"])
         self.assertEqual(module.resolve_device_override("default")["device"], "cuda")
+        self.assertEqual(module.get_device_options(), ("default", "cpu", "gpu:0", "gpu:1"))
+        self.assertEqual(management.resolve_gpu_device_option.call_count, 2)
+        management.get_torch_device.assert_called_once_with()
+        management.get_gpu_device_options.assert_called_once_with()
 
     def test_cpu_only_runtime_rejects_gpu_without_accelerator_side_effect(self):
         self._install_base_stubs(cuda_available=False, cuda_count=0)
-        self._install_partial_host()
+        self._install_partial_host(uses_default=True)
         module = self._load_module()
 
         selection = module.resolve_device_override("gpu:0")
@@ -243,7 +253,7 @@ class PartialDeviceHelperTests(unittest.TestCase):
         self.assertNotIn("gpu:0", selection["warning"])
 
     def test_invalid_overrides_are_redacted_and_never_selected(self):
-        self._install_partial_host()
+        self._install_partial_host(uses_default=True)
         module = self._load_module()
         invalid_values = (
             "gpu:-1",
@@ -264,7 +274,7 @@ class PartialDeviceHelperTests(unittest.TestCase):
                 self.assertNotIn("private-marker", selection["warning"])
 
     def test_invalid_override_payload_is_redacted_from_load_logs(self):
-        self._install_partial_host()
+        self._install_partial_host(uses_default=True)
         module = self._load_module()
         processor = object()
         model = _Model()
@@ -276,6 +286,13 @@ class PartialDeviceHelperTests(unittest.TestCase):
         module.get_torch_dtype = lambda _device: "float16"
         module._check_bnb_availability = lambda _quantization, _device: None
         module.get_cuda_device_context = lambda _device: contextlib.nullcontext()
+        expect_collaborator_calls(self, module, called=(
+            "get_model_path", "ensure_model_downloaded", "_is_snapshot_complete",
+            "get_torch_dtype", "_check_bnb_availability", "get_cuda_device_context",
+        ))
+        self.addCleanup(lambda: self.assertTrue(module.AutoProcessor.calls))
+        self.addCleanup(lambda: self.assertTrue(module.AutoModelForImageTextToText.calls))
+
         private_marker = "xpu:private-device-payload"
         output = io.StringIO()
 
@@ -297,7 +314,7 @@ class PartialDeviceHelperTests(unittest.TestCase):
             finally:
                 events.append(("exit", str(device)))
 
-        self._install_comfy_model_management(cuda_device_context=modern_context)
+        management = self._install_comfy_model_management(cuda_device_context=modern_context)
         module = self._load_module()
         with module.get_cuda_device_context("cuda:1"):
             events.append(("body", "cuda:1"))
@@ -306,6 +323,8 @@ class PartialDeviceHelperTests(unittest.TestCase):
             [("enter", "cuda:1"), ("body", "cuda:1"), ("exit", "cuda:1")],
         )
 
+        management.cuda_device_context.assert_called_once()
+        self.assertEqual(str(management.cuda_device_context.call_args.args[0]), "cuda:1")
         sys.modules.pop("comfy", None)
         sys.modules.pop("comfy.model_management", None)
         fallback_module = self._load_module()
@@ -315,7 +334,7 @@ class PartialDeviceHelperTests(unittest.TestCase):
         self.assertEqual(sys.modules["torch"].cuda.current_device(), 0)
 
     def test_load_model_consumes_one_resolved_gpu_contract(self):
-        self._install_partial_host()
+        self._install_partial_host(uses_default=False)
         module = self._load_module()
         processor = object()
         model = _Model()
@@ -342,6 +361,12 @@ class PartialDeviceHelperTests(unittest.TestCase):
 
         module.get_cuda_device_context = capture_context
 
+        expect_collaborator_calls(self, module, called=(
+            "get_model_path", "ensure_model_downloaded", "_is_snapshot_complete",
+        ))
+        self.addCleanup(lambda: self.assertTrue(module.AutoProcessor.calls))
+        self.addCleanup(lambda: self.assertTrue(module.AutoModelForImageTextToText.calls))
+
         with redirect_stdout(io.StringIO()):
             loaded_model, loaded_processor = module.load_model(
                 "4B", quantization="none", device_override="gpu:1"
@@ -358,7 +383,7 @@ class PartialDeviceHelperTests(unittest.TestCase):
         self.assertTrue(model.eval_called)
 
     def test_load_model_cpu_contract_controls_tensor_placement(self):
-        self._install_partial_host()
+        self._install_partial_host(uses_default=False)
         module = self._load_module()
         processor = object()
         model = _Model()
@@ -379,6 +404,12 @@ class PartialDeviceHelperTests(unittest.TestCase):
             lambda device: context_devices.append(device) or contextlib.nullcontext()
         )
 
+        expect_collaborator_calls(self, module, called=(
+            "get_model_path", "ensure_model_downloaded", "_is_snapshot_complete",
+        ))
+        self.addCleanup(lambda: self.assertTrue(module.AutoProcessor.calls))
+        self.addCleanup(lambda: self.assertTrue(module.AutoModelForImageTextToText.calls))
+
         with redirect_stdout(io.StringIO()):
             loaded_model, loaded_processor = module.load_model(
                 "4B", quantization="none", device_override="cpu"
@@ -394,7 +425,7 @@ class PartialDeviceHelperTests(unittest.TestCase):
         self.assertEqual(model.to_calls, ["cpu"])
 
     def test_failed_load_cleans_up_without_re_resolving_device(self):
-        self._install_partial_host()
+        self._install_partial_host(uses_default=False)
         module = self._load_module()
         real_resolver = module.resolve_device_override
         resolve_calls = []
@@ -410,6 +441,13 @@ class PartialDeviceHelperTests(unittest.TestCase):
         module._check_bnb_availability = lambda _quantization, _device: None
         cleanup_calls = []
         module.cleanup_torch_memory = lambda: cleanup_calls.append("cleanup")
+
+        expect_collaborator_calls(self, module, called=(
+            "get_model_path", "ensure_model_downloaded", "_is_snapshot_complete",
+            "get_torch_dtype", "_check_bnb_availability",
+        ))
+        self.addCleanup(lambda: self.assertTrue(module.AutoProcessor.calls))
+        self.addCleanup(lambda: self.assertEqual(module.AutoModelForImageTextToText.calls, []))
 
         with redirect_stdout(io.StringIO()):
             with self.assertRaises(RuntimeError):

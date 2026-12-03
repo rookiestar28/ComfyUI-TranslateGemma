@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from support.repository_modules import load_model_loader
+from support.repository_modules import expect_collaborator_calls, load_model_loader
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -345,13 +345,14 @@ class ModelPathTests(unittest.TestCase):
         self.registered_paths[:] = [str(shared), str(shared).upper()]
         module = self._load_module()
         inspected = []
-        real_check = module._is_snapshot_complete
+        storage = sys.modules[module.get_model_path.__module__]
+        real_check = storage._is_snapshot_complete
 
         def recording_check(path, debug=False):
             inspected.append(os.path.normcase(os.path.abspath(path)))
             return real_check(path, debug=debug)
 
-        module._is_snapshot_complete = recording_check
+        storage._is_snapshot_complete = recording_check
         selected = Path(module.get_model_path(REPO_4B))
         shared_snapshot = self._snapshot_dir(shared, REPO_4B)
 
@@ -379,11 +380,16 @@ class ModelPathTests(unittest.TestCase):
             self.assertEqual(Path(kwargs["local_dir"]), target)
             self.assertTrue(target.is_dir())
 
-        hub_stub.snapshot_download = snapshot_download
+        hub_stub.snapshot_download = mock.Mock(side_effect=snapshot_download)
         sys.modules["huggingface_hub"] = hub_stub
-        module._is_snapshot_complete = completeness
+        storage = sys.modules[module.ensure_model_downloaded.__module__]
+        storage._is_snapshot_complete = completeness
+        with mock.patch.object(storage.os, "makedirs", wraps=os.makedirs) as make_destination:
+            self.assertTrue(module.ensure_model_downloaded(REPO_4B, str(target)))
 
-        self.assertTrue(module.ensure_model_downloaded(REPO_4B, str(target)))
+        self.assertEqual(checks, 2)
+        self.assertEqual(make_destination.call_args_list[0], mock.call(str(target), exist_ok=True))
+        hub_stub.snapshot_download.assert_called_once()
         self.assertTrue(target.is_dir())
         self.assertTrue(self._snapshot_dir(secondary, REPO_4B).is_dir())
 
@@ -398,10 +404,12 @@ class ModelPathTests(unittest.TestCase):
         hub_stub.snapshot_download = lambda **kwargs: hub_calls.append(kwargs)
         sys.modules["huggingface_hub"] = hub_stub
 
-        with mock.patch.object(module.os, "makedirs", side_effect=PermissionError("denied")):
+        storage = sys.modules[module.ensure_model_downloaded.__module__]
+        with mock.patch.object(storage.os, "makedirs", side_effect=PermissionError("denied")) as make_destination:
             with self.assertRaises(RuntimeError) as raised:
                 module.ensure_model_downloaded(REPO_4B, str(target))
 
+        make_destination.assert_called_once_with(str(target), exist_ok=True)
         self.assertIn("download destination", str(raised.exception).lower())
         self.assertEqual(hub_calls, [])
         self.assertFalse(secondary.exists())
@@ -428,14 +436,18 @@ class ModelPathTests(unittest.TestCase):
         module.get_torch_dtype = lambda _device: "float32"
         module._check_bnb_availability = lambda _quantization, _device: None
         module.get_cuda_device_context = lambda _device: contextlib.nullcontext()
+        expect_collaborator_calls(self, module, called=(
+            "resolve_device_override", "get_torch_dtype", "_check_bnb_availability", "get_cuda_device_context",
+        ))
 
         with mock.patch.object(
-            module.os,
+            sys.modules[module.ensure_model_downloaded.__module__].os,
             "makedirs",
             side_effect=AssertionError("complete shared snapshot must not trigger mkdir"),
-        ):
+        ) as make_destination:
             loaded_model, loaded_processor = module.load_model("4B", device_override="cpu")
 
+        make_destination.assert_not_called()
         self.assertIs(loaded_model, model)
         self.assertIs(loaded_processor, processor)
         self.assertEqual(processor_loader.calls[0][0], str(expected))

@@ -11,7 +11,7 @@ import weakref
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from support.repository_modules import load_model_loader
+from support.repository_modules import expect_collaborator_calls, load_model_loader
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -148,6 +148,12 @@ class ModelLifecycleTests(unittest.TestCase):
         module.get_torch_dtype = lambda _device: "float32"
         module._check_bnb_availability = lambda *_args: None
         module.get_cuda_device_context = lambda _device: contextlib.nullcontext()
+        expect_collaborator_calls(self, module, called=(
+            "resolve_device_override", "get_model_path", "ensure_model_downloaded", "_is_snapshot_complete",
+            "get_torch_dtype", "_check_bnb_availability", "get_cuda_device_context",
+        ))
+        self.addCleanup(lambda: self.assertGreater(processor_loader.calls, 0))
+        self.addCleanup(lambda: self.assertGreater(model_loader.calls, 0))
 
     def test_same_key_concurrent_misses_have_one_owner_and_one_load(self):
         module = self._load_module()

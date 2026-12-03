@@ -2,6 +2,7 @@ import sys
 import types
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, call
 
 from support.repository_modules import load_model_loader
 
@@ -103,8 +104,8 @@ class DeviceManagementTests(unittest.TestCase):
         comfy_pkg = types.ModuleType("comfy")
         model_management = types.ModuleType("comfy.model_management")
 
-        model_management.get_gpu_device_options = lambda: ["default", "cpu", "gpu:0", "gpu:1"]
-        model_management.get_torch_device = lambda: _Device("cuda", 0)
+        model_management.get_gpu_device_options = Mock(return_value=["default", "cpu", "gpu:0", "gpu:1"])
+        model_management.get_torch_device = Mock(return_value=_Device("cuda", 0))
 
         def resolve(option):
             return {
@@ -113,25 +114,17 @@ class DeviceManagementTests(unittest.TestCase):
                 "gpu:1": _Device("cuda", 1),
             }.get(option)
 
-        model_management.resolve_gpu_device_option = resolve
-
-        class _Context:
-            def __enter__(self):
-                return None
-
-            def __exit__(self, exc_type, exc, tb):
-                return False
-
-        model_management.cuda_device_context = lambda device: _Context()
+        model_management.resolve_gpu_device_option = Mock(side_effect=resolve)
         comfy_pkg.model_management = model_management
         sys.modules["comfy"] = comfy_pkg
         sys.modules["comfy.model_management"] = model_management
+        return model_management
 
     def _load_model_loader(self):
         return load_model_loader(self)
 
     def test_comfy_helper_device_options_and_resolution(self):
-        self._install_comfy_model_management()
+        management = self._install_comfy_model_management()
         module = self._load_model_loader()
 
         self.assertEqual(module.get_device_options(), ("default", "cpu", "gpu:0", "gpu:1"))
@@ -145,9 +138,12 @@ class DeviceManagementTests(unittest.TestCase):
         cpu_selection = module.resolve_device_override("cpu")
         self.assertEqual(cpu_selection["device"], "cpu")
         self.assertEqual(cpu_selection["cache_key"], "cpu:cpu")
+        management.get_gpu_device_options.assert_called_once_with()
+        self.assertEqual(management.resolve_gpu_device_option.call_args_list, [call("gpu:1"), call("cpu")])
+        management.get_torch_device.assert_not_called()
 
     def test_invalid_comfy_override_falls_back_to_default_with_warning(self):
-        self._install_comfy_model_management()
+        management = self._install_comfy_model_management()
         module = self._load_model_loader()
 
         selection = module.resolve_device_override("gpu:99")
@@ -156,6 +152,9 @@ class DeviceManagementTests(unittest.TestCase):
         self.assertEqual(selection["effective"], "default")
         self.assertEqual(selection["cache_key"], "default:cuda:0")
         self.assertIn("Unsupported device override", selection["warning"])
+        management.resolve_gpu_device_option.assert_called_once_with("gpu:99")
+        management.get_torch_device.assert_called_once_with()
+        management.get_gpu_device_options.assert_not_called()
 
     def test_legacy_fallback_device_resolution(self):
         module = self._load_model_loader()
