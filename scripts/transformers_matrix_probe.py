@@ -23,8 +23,11 @@ import sys
 import types
 import warnings
 from collections import OrderedDict
+from importlib import import_module
+from importlib.machinery import ModuleSpec
 from pathlib import Path
 from typing import Any, Callable
+from uuid import uuid4
 
 
 RESULT_SCHEMA_VERSION = 2
@@ -304,27 +307,30 @@ def _probe_bnb_config(context: dict[str, Any]) -> None:
 
 def _probe_project_model_loader(context: dict[str, Any]) -> None:
     repo_root = context["repo_root"]
+    package = f"_tg075_model_loader_{uuid4().hex}"
     folder_paths = types.ModuleType("folder_paths")
     folder_paths.models_dir = str(context["work_dir"] / "models")
+    had_folder_paths = "folder_paths" in sys.modules
     previous = sys.modules.get("folder_paths")
     sys.modules["folder_paths"] = folder_paths
-    module_name = f"_tg075_model_loader_{context['lane'].replace('.', '_')}"
     try:
-        spec = importlib.util.spec_from_file_location(
-            module_name, repo_root / "utils" / "model_loader.py"
-        )
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[module_name] = module
-        spec.loader.exec_module(module)
+        # The facade uses relative imports. Supply package paths without running ComfyUI registration.
+        for name, path in ((package, repo_root), (f"{package}.utils", repo_root / "utils")):
+            spec = ModuleSpec(name, loader=None, is_package=True)
+            spec.submodule_search_locations = [str(path)]
+            sys.modules[name] = importlib.util.module_from_spec(spec)
+        module = import_module(f"{package}.utils.model_loader")
         assert module.AutoProcessor is not None
         assert module.AutoModelForImageTextToText is not None
         assert module._build_model_device_map("cpu", "cpu") is None
     finally:
-        sys.modules.pop(module_name, None)
-        if previous is None:
-            sys.modules.pop("folder_paths", None)
-        else:
+        for name in tuple(sys.modules):
+            if name == package or name.startswith(f"{package}."):
+                del sys.modules[name]
+        if had_folder_paths:
             sys.modules["folder_paths"] = previous
+        else:
+            sys.modules.pop("folder_paths", None)
 
 
 def _probe_snapshot_download_keywords(context: dict[str, Any]) -> None:

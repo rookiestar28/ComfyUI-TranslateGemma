@@ -280,6 +280,52 @@ class TransformersMatrixContractTests(unittest.TestCase):
         self.assertIn("py314-tf5.26.0", table)
         self.assertIn("langid_import=PASS", table)
 
+    def test_worker_imports_real_loader_with_package_context_and_restores_host_stub(self):
+        folder_paths = types.ModuleType("folder_paths")
+        modules = {"folder_paths": folder_paths}
+        if importlib.util.find_spec("torch") is None:
+            torch = types.ModuleType("torch")
+            torch.dtype = object()
+            modules["torch"] = torch
+        if importlib.util.find_spec("transformers") is None:
+            transformers = types.ModuleType("transformers")
+            transformers.AutoTokenizer = object()
+            transformers.AutoProcessor = object()
+            transformers.AutoModelForImageTextToText = object()
+            modules["transformers"] = transformers
+
+        with patch.dict(sys.modules, modules):
+            before = set(sys.modules)
+            self.worker._probe_project_model_loader(
+                {"repo_root": REPO_ROOT, "work_dir": REPO_ROOT / ".tmp", "lane": "py312-tf4.57.3"}
+            )
+            self.assertIs(sys.modules["folder_paths"], folder_paths)
+            self.assertFalse(
+                any(name.startswith("_tg075_model_loader_") for name in sys.modules.keys() - before)
+            )
+
+    def test_worker_cleans_package_after_import_error_without_executing_initializers(self):
+        with tempfile.TemporaryDirectory(dir=REPO_ROOT / ".tmp") as temp_dir:
+            root = Path(temp_dir)
+            utils = root / "utils"
+            utils.mkdir()
+            for package in (root, utils):
+                (package / "__init__.py").write_text(
+                    'raise AssertionError("package initializer ran")\n', encoding="utf-8"
+                )
+            (utils / "dependency.py").write_text("message = 'loader failure'\n", encoding="utf-8")
+            (utils / "model_loader.py").write_text(
+                "from .dependency import message\nraise RuntimeError(message)\n", encoding="utf-8"
+            )
+            with patch.dict(sys.modules):
+                sys.modules.pop("folder_paths", None)
+                before = set(sys.modules)
+                with self.assertRaisesRegex(RuntimeError, "loader failure"):
+                    self.worker._probe_project_model_loader(
+                        {"repo_root": root, "work_dir": root, "lane": "py312-tf4.57.3"}
+                    )
+                self.assertEqual(set(sys.modules), before)
+
     def test_worker_failure_categories_never_include_exception_content(self):
         marker = "private-exception-content"
         cases = (
