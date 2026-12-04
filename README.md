@@ -14,6 +14,29 @@ A ComfyUI integration for TranslateGemma — Google's open source translation mo
 
 <details>
 
+<summary><strong>Python 3.14 and current ComfyUI hosts supported</strong></summary>
+
+- Added Python 3.14 support. The supported range is now Python 3.12 to 3.14.
+- Verified the current Transformers 5.x releases alongside the 4.57 line.
+- Refreshed the Classic and Vue Nodes checks for current ComfyUI and ComfyUI Frontend releases, including numeric widget editing in Vue Nodes.
+- Verified that every example workflow restores the same values from positional and named widget data.
+
+</details>
+
+<details>
+
+<summary><strong>Translation retries and widget labels made safer</strong></summary>
+
+- Retries after an empty model output keep the selected long-text strategy and every other request setting.
+- Text and image translation now share one generation path, so both follow the same token budgets and safeguards.
+- Repairing raw widget labels no longer replaces a widget's other options, and labels already set by the frontend are left untouched.
+- Hugging Face messages now name the supported `HUGGING_FACE_HUB_TOKEN` variable, and warn when the unsupported `HUGGINGFACE_HUB_ENDPOINT` is set instead of `HF_ENDPOINT`.
+- Reorganized the model loader and translation node into smaller modules, with behavior tests guarding the existing results.
+
+</details>
+
+<details>
+
 <summary><strong>Shared ComfyUI model roots supported</strong></summary>
 
 - Honors every path registered by ComfyUI for the exact `LLM` category, in host order.
@@ -28,7 +51,7 @@ A ComfyUI integration for TranslateGemma — Google's open source translation mo
 
 - Hardened remote-code and unsafe-weight opt-ins so ordinary load failures cannot silently widen trust.
 - Improved ComfyUI device-helper compatibility and serialized shared model load/inference/unload ownership.
-- Verified Python 3.12, 3.13, and 3.14 across Transformers 4.57 and 5.x compatibility lanes.
+- Verified Python 3.12 and 3.13 across Transformers 4.57 and 5.x compatibility lanes.
 
 </details>
 
