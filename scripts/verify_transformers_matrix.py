@@ -25,7 +25,7 @@ from typing import Any, Iterable
 REPO_ROOT = Path(__file__).resolve().parents[1]
 MATRIX_RELATIVE_ROOT = Path(".tmp") / "tg075"
 PYTHON_VERSIONS = ("3.12", "3.13", "3.14")
-TRANSFORMERS_VERSIONS = ("4.57.3", "5.0.0", "5.25.1")
+TRANSFORMERS_VERSIONS = ("4.57.3", "5.0.0", "5.26.0")
 TORCH_VERSION = "2.10.0"
 LANGID_VERSION = "1.1.6"
 RESULT_SCHEMA_VERSION = 2

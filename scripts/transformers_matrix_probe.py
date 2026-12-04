@@ -44,7 +44,7 @@ REQUIRED_SURFACES = (
 _EXPECTED_LANES = {
     f"py{python.replace('.', '')}-tf{transformers}": (python, transformers)
     for python in ("3.12", "3.13", "3.14")
-    for transformers in ("4.57.3", "5.0.0", "5.25.1")
+    for transformers in ("4.57.3", "5.0.0", "5.26.0")
 }
 
 
