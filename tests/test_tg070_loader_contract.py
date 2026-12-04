@@ -24,9 +24,9 @@ from support.repository_modules import REPOSITORY_ROOT, repository_importer
 LOADER_MODULES = ("model_loader", "hf_load_policy", "model_storage", "device_policy", "quantization")
 REPO_ID = "google/translategemma-4b-it"
 # Snapshots use canonical AST expressions and UTF-8 rendered diagnostics with synthetic inputs.
-EXPORT_SIGNATURES = "f2e4c1154873ab5d7790ed69b6e4743797da5615bdc284233488218565a5b9ef"
-DIAGNOSTIC_EXPRESSIONS = "1bdf16c55861e76d373e8a53bc3592401c3e74a5239a6f5545c713d9c6721d91"
-DIAGNOSTIC_CASES = "133d19b0ca1a31c4c78447f240d9ffba7d5d4c0517c514d87a87e77d1b8e787e"
+EXPORT_SIGNATURES = "f2e4c1154873ab5d7790ed69b6e4743797da5615bdc284233488218565a5b9ef"  # pragma: allowlist secret
+DIAGNOSTIC_EXPRESSIONS = "1bdf16c55861e76d373e8a53bc3592401c3e74a5239a6f5545c713d9c6721d91"  # pragma: allowlist secret
+DIAGNOSTIC_CASES = "133d19b0ca1a31c4c78447f240d9ffba7d5d4c0517c514d87a87e77d1b8e787e"  # pragma: allowlist secret
 
 
 def read_module(root, name):

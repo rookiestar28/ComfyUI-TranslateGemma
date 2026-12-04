@@ -346,7 +346,7 @@ class NodePipelineTests(unittest.TestCase):
         schema = self.node.INPUT_TYPES()
         serialized = json.dumps(schema, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         self.assertEqual(hashlib.sha256(serialized).hexdigest(),
-                         "73cc6ba32af0ecce943aba5a5afff536b3c2615c359457c90eb82d2acd09aee6")
+                         "73cc6ba32af0ecce943aba5a5afff536b3c2615c359457c90eb82d2acd09aee6")  # pragma: allowlist secret
         module = self.load_module("utils.node_inputs")
         request = module.TranslationRequest()
         metadata = {**schema["required"], **schema["optional"]}
