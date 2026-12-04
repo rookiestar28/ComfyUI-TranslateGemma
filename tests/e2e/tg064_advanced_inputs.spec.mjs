@@ -302,7 +302,12 @@ for (const renderer of [
 				const tokenInput = vueTokenInput(page, initial.id);
 				await expect(tokenInput).toBeVisible();
 				await expect(tokenInput).toBeEditable();
-				await tokenInput.click();
+				// The scrub overlay enters edit mode on a pointer release without a drag.
+				// Clicking the inner input times out; forcing it bypasses the user interaction.
+				const tokenBounds = await tokenInput.boundingBox();
+				expect(tokenBounds).not.toBeNull();
+				await page.mouse.click(tokenBounds.x + tokenBounds.width / 2, tokenBounds.y + tokenBounds.height / 2);
+				await expect(tokenInput).toBeFocused();
 				await tokenInput.fill("640");
 				await tokenInput.blur();
 			} else {
