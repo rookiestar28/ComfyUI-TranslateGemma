@@ -19,7 +19,7 @@ from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPECTED_NAME = "comfyui-translategemma"
-EXPECTED_PYTHON = ">=3.12,<3.14"
+EXPECTED_PYTHON = ">=3.12,<3.15"
 FORBIDDEN_PATH_MARKERS = (
     ".planning/",
     "reference/",

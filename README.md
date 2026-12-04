@@ -28,7 +28,7 @@ A ComfyUI integration for TranslateGemma — Google's open source translation mo
 
 - Hardened remote-code and unsafe-weight opt-ins so ordinary load failures cannot silently widen trust.
 - Improved ComfyUI device-helper compatibility and serialized shared model load/inference/unload ownership.
-- Verified Python 3.12/3.13 across Transformers 4.57 and 5.x compatibility lanes.
+- Verified Python 3.12, 3.13, and 3.14 across Transformers 4.57 and 5.x compatibility lanes.
 
 </details>
 
@@ -103,7 +103,7 @@ A ComfyUI integration for TranslateGemma — Google's open source translation mo
 
 Supported runtime:
 
-- Python `>=3.12,<3.14` (Python 3.12 or 3.13)
+- Python `>=3.12,<3.15` (Python 3.12, 3.13, or 3.14)
 - Transformers `>=4.57.0`
 - The PyTorch build supplied and managed by the active ComfyUI installation
 

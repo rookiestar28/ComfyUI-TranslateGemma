@@ -36,7 +36,7 @@ class PackageMetadataContractTests(unittest.TestCase):
         self.assertRegex(package_version, r"^\d+\.\d+\.\d+$")
 
     def test_python_range_matches_accepted_matrix(self):
-        self.assertEqual(">=3.12,<3.14", self.project.get("requires-python"))
+        self.assertEqual(">=3.12,<3.15", self.project.get("requires-python"))
 
     def test_license_uses_current_spdx_metadata(self):
         self.assertEqual("MIT", self.project.get("license"))
