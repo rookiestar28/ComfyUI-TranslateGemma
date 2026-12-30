@@ -350,6 +350,10 @@ If you see wrong-language behavior, pick the `source_language` explicitly.
 
 For images, `source_language=Auto Detect` is not supported (no OCR pre-pass). Select the correct `source_language`.
 
+### Image Batches
+
+An `IMAGE` batch is translated frame by frame, and the node returns one string per frame in frame order. Each frame is a full model run, so a long video batch takes a long time: select the frames you need before this node.
+
 ### Image Preprocessing (896×896)
 
 For image translation, the node supports multiple preprocessing modes via `image_resize_mode`:

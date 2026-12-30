@@ -58,7 +58,24 @@ def normalize_requests(values: Mapping[str, Any]) -> Iterator[TranslationRequest
         # Older workflows may use the underscore spelling.
         if normalized["long_text_strategy"] == "auto_continue":
             normalized["long_text_strategy"] = "auto-continue"
-        yield TranslationRequest(**normalized)
+        yield from _expand_image_frames(TranslationRequest(**normalized))
+
+
+def _expand_image_frames(request: TranslationRequest) -> Iterator[TranslationRequest]:
+    """Give every frame of an IMAGE batch its own request, so each one is translated."""
+    # Only `shape` and slicing are used: this module must not import torch.
+    shape = getattr(request.image, "shape", None)
+    # Conversion-only mode never reads the image.
+    if request.chinese_conversion_only or shape is None or len(shape) != 4 or shape[0] == 1:
+        yield request
+        return
+    frames = int(shape[0])
+    if frames == 0:
+        raise ValueError("The image batch has no frames. Connect at least one image.")
+    print(f"[TranslateGemma] Image batch: {frames} frames, translating each in order.")
+    for index in range(frames):
+        # A slice is a view, so memory use does not grow with the batch.
+        yield replace(request, image=request.image[index:index + 1])
 
 
 def derived_text_request(

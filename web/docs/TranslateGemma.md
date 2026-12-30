@@ -31,6 +31,8 @@ Useful image options:
 - `image_enhance`: applies mild contrast/sharpening after resize.
 - `image_two_pass`: first extracts text in the source language, then translates that extracted text to the target language.
 
+An image batch is translated frame by frame and gives one string per frame, in order. Each frame is a full model run, so select the frames you need from a long video batch before this node.
+
 ## Chinese Conversion-Only Mode
 
 Enable `chinese_conversion_only` to run OpenCC Simplified/Traditional conversion without loading a translation model.
