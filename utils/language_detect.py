@@ -621,69 +621,129 @@ def _detect_zh_variant(text: str) -> Optional[str]:
     return None
 
 
-def _detect_by_script(text: str) -> Optional[str]:
-    # Japanese: Hiragana / Katakana
-    for ch in text:
-        o = ord(ch)
-        if 0x3040 <= o <= 0x309F or 0x30A0 <= o <= 0x30FF:
-            return "ja"
-        # Korean: Hangul syllables
-        if 0xAC00 <= o <= 0xD7AF:
-            return "ko"
-        # Arabic
-        if 0x0600 <= o <= 0x06FF or 0x0750 <= o <= 0x077F or 0x08A0 <= o <= 0x08FF:
-            return "ar"
-        # Hebrew
-        if 0x0590 <= o <= 0x05FF:
-            return "he"
-        # Greek
-        if 0x0370 <= o <= 0x03FF:
-            return "el"
-        # Thai
-        if 0x0E00 <= o <= 0x0E7F:
-            return "th"
-        # Devanagari (Hindi/Marathi)
-        if 0x0900 <= o <= 0x097F:
-            return "hi"
-        # Bengali
-        if 0x0980 <= o <= 0x09FF:
-            return "bn"
-        # Gujarati
-        if 0x0A80 <= o <= 0x0AFF:
-            return "gu"
-        # Gurmukhi (Punjabi)
-        if 0x0A00 <= o <= 0x0A7F:
-            return "pa"
-        # Tamil
-        if 0x0B80 <= o <= 0x0BFF:
-            return "ta"
-        # Telugu
-        if 0x0C00 <= o <= 0x0C7F:
-            return "te"
-        # Kannada
-        if 0x0C80 <= o <= 0x0CFF:
-            return "kn"
-        # Malayalam
-        if 0x0D00 <= o <= 0x0D7F:
-            return "ml"
-        # Burmese (Myanmar)
-        if 0x1000 <= o <= 0x109F:
-            return "my"
-        # Khmer
-        if 0x1780 <= o <= 0x17FF:
-            return "km"
-        # Lao
-        if 0x0E80 <= o <= 0x0EFF:
-            return "lo"
-        # Cyrillic (Russian/Ukrainian/Bulgarian/Serbian, etc.)
-        if 0x0400 <= o <= 0x04FF:
-            return "ru"
-        # CJK ideographs (Chinese/Japanese)
-        if 0x4E00 <= o <= 0x9FFF:
-            # If we reached here, we did not see kana, so prefer Chinese.
-            return "zh"
+# Unicode ranges that name a script. Latin is absent on purpose: it never votes.
+_SCRIPT_RANGES: tuple[tuple[int, int, str], ...] = (
+    (0x3040, 0x30FF, "ja"),  # Hiragana / Katakana
+    (0xAC00, 0xD7AF, "ko"),  # Hangul syllables
+    (0x0600, 0x06FF, "ar"),
+    (0x0750, 0x077F, "ar"),
+    (0x08A0, 0x08FF, "ar"),
+    (0x0590, 0x05FF, "he"),
+    (0x0370, 0x03FF, "el"),
+    (0x0E00, 0x0E7F, "th"),
+    (0x0900, 0x097F, "hi"),  # Devanagari
+    (0x0980, 0x09FF, "bn"),
+    (0x0A80, 0x0AFF, "gu"),
+    (0x0A00, 0x0A7F, "pa"),  # Gurmukhi
+    (0x0B80, 0x0BFF, "ta"),
+    (0x0C00, 0x0C7F, "te"),
+    (0x0C80, 0x0CFF, "kn"),
+    (0x0D00, 0x0D7F, "ml"),
+    (0x1000, 0x109F, "my"),
+    (0x1780, 0x17FF, "km"),
+    (0x0E80, 0x0EFF, "lo"),
+    (0x0400, 0x04FF, "ru"),  # Cyrillic
+    (0x4E00, 0x9FFF, "zh"),  # CJK ideographs
+)
+# Punctuation inside the Katakana block; Chinese text uses the middle dot in names.
+_KANA_PUNCTUATION = frozenset("\u30a0\u30fb")
+# Kana per Han character from which CJK text counts as Japanese. A quoted kana stays below it.
+_MIN_KANA_PER_HAN = 0.1
 
+# Scripts shared by several languages: the script's default, then the other candidates.
+_SHARED_SCRIPT_CANDIDATES: dict[str, tuple[str, ...]] = {
+    "ru": ("uk", "bg", "sr"),
+    "ar": ("fa", "ur"),
+    "hi": ("mr", "ne"),
+}
+# Letters that among the candidates only one language uses. Order matters where
+# alphabets overlap: Persian letters also occur in Urdu, so Urdu is tested first.
+_DISTINCTIVE_LETTERS: dict[str, tuple[tuple[str, frozenset[str]], ...]] = {
+    "ru": (
+        ("uk", frozenset("\u0456\u0457\u0454\u0491\u0406\u0407\u0404\u0490")),
+        ("sr", frozenset("\u0458\u0459\u045a\u0452\u045b\u045f\u0408\u0409\u040a\u0402\u040b\u040f")),
+    ),
+    "ar": (
+        ("ur", frozenset("\u0679\u0688\u0691\u06ba\u06d2\u06c1\u06be")),
+        ("fa", frozenset("\u067e\u0686\u0698\u06af\u06a9\u06cc")),
+    ),
+    "hi": (("mr", frozenset("\u0933")),),
+}
+# A smaller share of the script's characters is a quoted word, not the language of the text.
+_MIN_DISTINCTIVE_SHARE = 0.02
+# langid score lead over the script's default that a candidate needs. Fixed on calibration
+# texts: wrong short-text answers reached 3.7, the weakest right sentence had 5.4.
+_SHARED_SCRIPT_MARGIN = 4.5
+
+
+def _script_of(ch: str) -> Optional[str]:
+    if ch in _KANA_PUNCTUATION:
+        return None
+    o = ord(ch)
+    for low, high, code in _SCRIPT_RANGES:
+        if low <= o <= high:
+            return code
     return None
+
+
+def _detect_by_script(text: str) -> Optional[str]:
+    """Return the dominant non-Latin script of the whole text; ties go to the first seen."""
+    counts: dict[str, int] = {}
+    for ch in text:
+        code = _script_of(ch)
+        if code is not None:
+            counts[code] = counts.get(code, 0) + 1
+    if not counts:
+        return None
+
+    # Han and kana write one language together, so they vote as one script.
+    kana = counts.pop("ja", 0)
+    han = counts.get("zh", 0)
+    if kana:
+        cjk = "ja" if kana >= han * _MIN_KANA_PER_HAN else "zh"
+        merged: dict[str, int] = {}
+        for ch in text:
+            code = _script_of(ch)
+            if code is None:
+                continue
+            code = cjk if code in ("ja", "zh") else code
+            merged[code] = merged.get(code, 0) + 1
+        counts = merged
+
+    # max() keeps the first of equal counts, and dicts keep first-seen order.
+    return max(counts, key=counts.__getitem__)
+
+
+def _load_langid():
+    # Keep the dependency optional at runtime; requirements include it for best UX.
+    try:
+        import langid  # type: ignore
+    except Exception:
+        return None
+    return langid
+
+
+def _detect_shared_script_language(text: str, default: str) -> str:
+    """Choose among the languages that write in the default language's script."""
+    size = sum(1 for ch in text if _script_of(ch) == default)
+    for code, letters in _DISTINCTIVE_LETTERS[default]:
+        if sum(1 for ch in text if ch in letters) >= size * _MIN_DISTINCTIVE_SHARE:
+            return code
+
+    langid = _load_langid()
+    if langid is None:
+        return default
+    try:
+        # rank() and a local filter: set_languages() would change langid for every other user.
+        scores = dict(langid.rank(text))
+        candidates = [code for code in _SHARED_SCRIPT_CANDIDATES[default] if code in scores]
+        if candidates:
+            best = max(candidates, key=scores.__getitem__)
+            if scores[best] - scores[default] >= _SHARED_SCRIPT_MARGIN:
+                return best
+    except Exception:
+        pass
+    return default
 
 
 def _normalize_lang_code(lang: str) -> str:
@@ -723,15 +783,12 @@ def detect_source_lang_code(text: str, fallback: str = "en") -> str:
     if by_script and by_script in supported:
         if by_script == "zh":
             return _detect_zh_variant(text) or by_script
+        if by_script in _SHARED_SCRIPT_CANDIDATES:
+            return _detect_shared_script_language(text, by_script)
         return by_script
 
     # Optional statistical classifier (preferred when installed).
-    # Keep dependency optional at runtime; requirements can include it for best UX.
-    try:
-        import langid  # type: ignore
-    except Exception:
-        langid = None
-
+    langid = _load_langid()
     if langid is not None:
         try:
             lang, _score = langid.classify(text)
