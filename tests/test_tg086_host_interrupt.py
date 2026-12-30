@@ -188,7 +188,7 @@ class HostInterruptTests(unittest.TestCase):
 
     def test_an_auto_continue_round_stops_and_no_further_round_starts(self):
         self.interrupted_run(2, [("partial", END_OF_TURN), ("more", EOS), ("unused", EOS)], 2,
-                             text="x" * 520, long_text_strategy="auto-continue")
+                             text="x" * 520 + "\n\nsecond", long_text_strategy="auto-continue")
 
     def test_keep_model_loaded_false_still_unloads_and_removes_the_temporary_image(self):
         self.processor.image_modes = {"url"}

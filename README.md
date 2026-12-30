@@ -442,12 +442,13 @@ For long texts, the model may stop early (emitting `<end_of_turn>`) before compl
 
 **`disable`** (default): Standard single-call behavior. Suitable for most inputs.
 
-**`auto-continue`** (also accepts `auto_continue`): Best-effort continuation when the model stops early on long input.
+**`auto-continue`** (also accepts `auto_continue`): Best-effort translation of paragraphs the model left out of a long input.
 
 - Only triggers when: input is long (≥512 tokens), model stopped via `<end_of_turn>`, and input was not truncated.
-- Prompts the model to continue the translation (up to 2 additional rounds).
+- Translates the source paragraphs that are still missing, as normal text, in up to 2 additional rounds.
+- Acts only on whole missing paragraphs: the source needs blank lines between paragraphs, and each non-empty line of the output counts as one finished paragraph. A paragraph that stopped in its middle stays incomplete, and output wrapped onto extra lines can hide an early stop.
 - Uses overlap trimming to avoid duplicated text at continuation boundaries.
-- Trade-off: may increase latency (2–3× model calls), but improves completeness for long texts.
+- Trade-off: up to 3× model calls when paragraphs are missing; none when the output is complete.
 
 **`segmented`**: Translate paragraph-by-paragraph.
 
@@ -475,7 +476,7 @@ For long texts, the model may stop early (emitting `<end_of_turn>`) before compl
 
 - Text-only: the image path does not use these strategies.
 - `segmented` mode has higher latency for many-paragraph documents.
-- `auto-continue` continuation quality depends on model; may occasionally repeat or diverge.
+- `auto-continue` does not continue a source without blank lines. If the model skipped a paragraph in the middle, the added text may repeat a later one.
 
 ### Language Code Normalization
 

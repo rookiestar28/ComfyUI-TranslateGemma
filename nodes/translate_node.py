@@ -18,7 +18,7 @@ from ..utils.image_inputs import (
 from ..utils.hf_load_policy import _SafeModelLoadError
 from ..utils.language_detect import detect_source_lang_code
 from ..utils.language_utils import get_language_code, get_language_names
-from ..utils.long_text import continuation_prompt, find_overlap_length, split_paragraphs, trim_overlap
+from ..utils.long_text import find_overlap_length, split_paragraphs, trim_overlap, untranslated_tail
 from ..utils.model_loader import (
     MODEL_REPOS, QUANTIZATION_OPTIONS, get_available_models, get_device, get_device_options,
     get_model_path, get_torch_dtype, load_model, serialized_model_access, unload_current_model,
@@ -509,24 +509,26 @@ class TranslateGemmaNode:
         actual_input_tokens: int,
     ) -> str:
         accumulated = initial_output
-        source_language = request.source_language
         debug = request.debug
-        if source_language == "Auto Detect":
-            detect_source_lang_code(input_text)
+        parts = split_paragraphs(input_text)
+        # Only whole missing paragraphs are continued; a complete translation is never extended.
+        missing = untranslated_tail(parts, accumulated)
+        if missing is None:
+            return accumulated
+        # Resolve once, from the original input: a tail or a translation must never decide it.
+        if request.source_language == "Auto Detect":
+            source_code = detect_source_lang_code(input_text)
         else:
-            get_language_code(source_language)
-        get_language_code(request.target_language)
+            source_code = get_language_code(request.source_language)
+        resolved = replace(request, source_language=source_code)
 
         for round_num in range(1, AUTO_CONTINUE_MAX_ROUNDS + 1):
+            done, separator, tail = missing
             if debug:
                 print(f"[TranslateGemma] Long text strategy: auto-continue (round {round_num}/{AUTO_CONTINUE_MAX_ROUNDS})")
 
-            instruction = continuation_prompt(input_text, accumulated, request.target_language)
             try:
-                result = self._translate_one(
-                    derived_text_request(request, instruction, prompt_mode="plain"),
-                    retry_plain_on_empty=False,
-                )
+                result = self._translate_one(derived_text_request(resolved, tail, prompt_mode=request.prompt_mode))
                 continuation = result[0] if result else ""
             except host_interrupt_types():
                 raise
@@ -569,8 +571,10 @@ class TranslateGemmaNode:
             # Trim overlap and append
             trimmed_continuation = trim_overlap(accumulated, continuation_stripped, debug=debug)
             if trimmed_continuation:
-                # Join with space if accumulated doesn't end with punctuation/space
-                if accumulated and not accumulated[-1].isspace() and not accumulated[-1] in "。！？.!?,;:":
+                if trimmed_continuation == continuation_stripped:
+                    accumulated = accumulated + separator + trimmed_continuation
+                # A trimmed overlap continues the same sentence: join with a space where needed.
+                elif accumulated and not accumulated[-1].isspace() and not accumulated[-1] in "。！？.!?,;:":
                     accumulated = accumulated + " " + trimmed_continuation
                 else:
                     accumulated = accumulated + trimmed_continuation
@@ -580,6 +584,10 @@ class TranslateGemmaNode:
                     f"[TranslateGemma] Auto-continue round {round_num}: "
                     f"added {len(trimmed_continuation)} chars, total={len(accumulated)}"
                 )
+
+            missing = untranslated_tail(parts, accumulated)
+            if missing is None or missing[0] <= done:
+                break
 
         return accumulated
 

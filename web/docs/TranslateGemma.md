@@ -50,7 +50,7 @@ This mode is text-only: a connected image returns an error. `auto_flip` returns 
 `long_text_strategy` controls long input behavior:
 
 - `disable`: single model call.
-- `auto-continue`: best-effort continuation if the model stops early on long text.
+- `auto-continue`: if the model stops early on long text, translate the whole paragraphs that are still missing. It needs blank lines between paragraphs and does not complete a paragraph that stopped in its middle.
 - `segmented`: translate paragraph-by-paragraph and preserve blank-line separators.
 
 These strategies apply to text input only.

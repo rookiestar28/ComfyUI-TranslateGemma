@@ -2,7 +2,6 @@ import re
 
 from .runtime_constants import (
     AUTO_CONTINUE_OVERLAP_MIN_LENGTH, AUTO_CONTINUE_OVERLAP_WINDOW,
-    AUTO_CONTINUE_TRANSLATION_TAIL_CHARS,
 )
 
 
@@ -71,28 +70,20 @@ def trim_overlap(accumulated: str, continuation: str, debug: bool = False) -> st
     return continuation
 
 
-def continuation_prompt(input_text: str, accumulated: str, target_language: str) -> str:
-    # Build continuation prompt
-    # Use only tail of source and accumulated to prevent context explosion
-    source_tail = input_text
-    if len(input_text) > 2000:
-        source_tail = "..." + input_text[-1500:]
-
-    # Use only the tail of accumulated translation to avoid context overflow
-    translation_tail = accumulated
-    if len(accumulated) > AUTO_CONTINUE_TRANSLATION_TAIL_CHARS:
-        translation_tail = "..." + accumulated[-AUTO_CONTINUE_TRANSLATION_TAIL_CHARS:]
-
-    return (
-        f"Your previous translation was incomplete. Continue translating the remaining part. "
-        f"Do NOT repeat already translated text. Output only the continuation in {target_language}. "
-        f"No explanations.\n\n"
-        f"Source text:\n{source_tail}\n\n"
-        f"Translation so far:\n{translation_tail}\n\n"
-        f"Continue translation:"
-    )
-
-
 def split_paragraphs(input_text: str) -> list[str]:
     """Keep the original blank-line separators, including their line endings."""
     return re.split(r"(\r?\n\s*\n)", input_text)
+
+
+def untranslated_tail(parts: list[str], translation: str) -> tuple[int, str, str] | None:
+    """Return (paragraphs done, separator, source tail), or None when nothing is missing.
+
+    A non-empty line of the translation counts as one finished paragraph: models also separate
+    paragraphs with single line breaks, and counting lines errs toward not continuing.
+    """
+    blocks = [index for index, part in enumerate(parts) if part.strip()]
+    done = sum(1 for line in translation.splitlines() if line.strip())
+    if done >= len(blocks):
+        return None
+    position = blocks[done]
+    return done, parts[position - 1] if position else "", "".join(parts[position:])

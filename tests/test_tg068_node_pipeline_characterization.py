@@ -212,7 +212,7 @@ class NodePipelineTests(unittest.TestCase):
         original = f"First section: {overlap}"
         new_text = "and enough new material to keep the continuation distinct from the prior paragraph."
         self.model.script((original, END_OF_TURN), (f"{overlap} {new_text}", EOS), ("", EOS))
-        self.assertEqual(self.translate("x" * 520, long_text_strategy="auto-continue"),
+        self.assertEqual(self.translate("x" * 520 + "\n\nsecond", long_text_strategy="auto-continue"),
                          [f"{original} {new_text}"])
 
     def test_empty_retry_preserves_auto_continue_strategy(self):
@@ -431,7 +431,7 @@ class PipelineStructureTests(unittest.TestCase):
             'self._translate_one(derived_text_request(request, image_result, prompt_mode="auto", image_two_pass=False))',
         ],
         "_auto_continue_translate": [
-            'self._translate_one(derived_text_request(request, instruction, prompt_mode="plain"), retry_plain_on_empty=False)',
+            'self._translate_one(derived_text_request(resolved, tail, prompt_mode=request.prompt_mode))',
         ],
         "_segmented_translate": [
             "self._translate_one(derived_text_request(request, part, prompt_mode=request.prompt_mode))",
