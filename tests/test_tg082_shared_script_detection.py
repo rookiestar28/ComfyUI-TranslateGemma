@@ -65,7 +65,7 @@ class SharedScriptDetectionTests(unittest.TestCase):
                 # Scripts with no distinctive letter keep their default.
                 ("ru", "Това е български текст."),
                 ("ar", "هذا نص عربي."),
-                ("hi", "यो नेपाली पाठ हो।"),
+                ("hi", "नेपाली पाठ"),
             ])
 
     def test_one_quoted_foreign_letter_does_not_change_the_language(self):
@@ -87,11 +87,40 @@ class SharedScriptDetectionTests(unittest.TestCase):
         for text, default, candidate in (
             ("Това е текст.", "ru", "sr"),
             ("هذا نص عربي.", "ar", "fa"),
-            ("यो नेपाली पाठ हो।", "hi", "ne"),
+            ("नेपाली पाठ", "hi", "ne"),
         ):
             with self.subTest(candidate=candidate):
                 self.rank(**{"en": 900.0, candidate: 50.0, default: 0.0})
                 self.assertEqual(self.detect(text), candidate)
+
+    def test_devanagari_words_and_endings_decide_without_ranking(self):
+        self.assert_codes([
+            ("hi", "यह किताब मेज़ पर है और वह नहीं है।"),
+            ("mr", "हा मराठी मजकूर आहे ज्याचे भाषांतर करायचे आहे."),
+            ("mr", "शहरातील रस्त्यांच्या कामाला सुरुवात"),
+            ("ne", "यो नेपाली पाठ हो जसको अनुवाद गर्नुपर्छ।"),
+            ("ne", "विद्यार्थीहरू विद्यालय जान्छन्।"),
+        ])
+        self.langid.rank.assert_not_called()
+
+    def test_one_foreign_word_or_name_keeps_hindi(self):
+        self.assert_codes([
+            ("hi", "मराठी में आहे का मतलब है होता है।"),
+            ("hi", "लोकमान्य टिळक एक महान नेता थे।"),
+            ("hi", "नेपाली शब्द पनि का अर्थ भी होता है।"),
+        ])
+
+    def test_hindi_words_that_end_like_nepali_or_marathi_forms_do_not_count(self):
+        for word in ("कुछ", "मलाई", "भलाई", "आपको", "सबको", "बच्चे", "बच्चा", "पहले", "खून", "जानवर", "आता", "केला", "केले"):
+            with self.subTest(word=word):
+                self.assertNotIn(self.module._detect_by_devanagari_words(word), ("mr", "ne"))
+
+    def test_the_danda_ends_a_word_and_a_tie_is_left_to_ranking(self):
+        self.assertEqual(self.module._detect_by_devanagari_words("घर जान्छ।"), "ne")
+        self.assertEqual(self.module._detect_by_devanagari_words("ते घर आहे॥"), "mr")
+        self.assertIsNone(self.module._detect_by_devanagari_words("आहे है"))
+        self.rank(hi=0.0, mr=50.0, ne=0.0)
+        self.assertEqual(self.detect("आहे है"), "mr")
 
     def test_a_ranking_error_or_an_incomplete_ranking_keeps_the_default(self):
         for failure in (Mock(side_effect=RuntimeError("synthetic")), Mock(return_value=[]),

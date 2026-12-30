@@ -9,6 +9,7 @@ node UI, we perform best-effort local detection for text inputs.
 
 from __future__ import annotations
 
+import re
 from typing import Optional
 
 from .language_utils import LANGUAGE_MAP
@@ -669,6 +670,41 @@ _DISTINCTIVE_LETTERS: dict[str, tuple[tuple[str, frozenset[str]], ...]] = {
     ),
     "hi": (("mr", frozenset("\u0933")),),
 }
+# Devanagari has almost no distinctive letters, so hi, mr and ne are told apart by function
+# words and endings. A form that is normal in more than one of the three is in no list
+# (for example the words ka, ki, ke, ko, to, ho). Endings must not end common words of the
+# other two: a bare "chha" ends Hindi "kuchh", "laai" ends "malaai", "ko" ends "aapko".
+_DEVANAGARI_MARKERS: dict[str, tuple[frozenset[str], tuple[str, ...]]] = {
+    "hi": (
+        frozenset(
+            "है हैं था थे थी थीं हूँ हूं और में से नहीं यह वह ये वे भी क्या कुछ कोई बहुत लिए आप हम "
+            "हमारे हमारी हमें मेरा मेरी अपना अपनी अपने अगर गया गई गए रहा रहे रही हुआ हुए हुई वाले "
+            "वाला वाली करें दें रखें".split()
+        ),
+        (),
+    ),
+    "mr": (
+        frozenset(
+            "आहे आहेत आहोत आणि नाही आम्ही आम्हाला तुम्ही तुम्हाला हा एका मध्ये साठी करा "
+            "झाले झाली झाला असे असते असल्यास आपल्या माझा माझी माझे तुझा खूप पण काय कसे कुठे "
+            "सर्व अनेकदा येते शकतो शकता करतो करतात म्हणून पुढील".split()
+        ),
+        ("च्या", "ांना", "ातील", "मधील", "मधून", "मध्ये", "साठी", "पर्यंत", "ण्यास", "ण्यात",
+         "लेल्या", "ऱ्या"),
+    ),
+    "ne": (
+        frozenset(
+            "छ छन् छु छौं छौँ छैन थियो थिए थिइन् हुन्छ भयो भए हामी हामीले तपाईं तपाईँ मेरो हाम्रो पनि "
+            "गर्न गरे गर्नु गरी यो त्यो यस एउटा धेरै केही कोही सबै लागि भने भएको रहेको रहेका गर्दै अनि "
+            "होइन भन्ने आफ्नो उहाँ नयाँ ठूलो".split()
+        ),
+        ("हरू", "हरूले", "हरूलाई", "हरूको", "हरूका", "हरूमा", "न्छ", "न्छन्", "न्छौं", "र्छ",
+         "र्छन्", "्छौं", "नुहोस्", "नुभयो", "नुहुन्छ", "एको", "तपाईंको", "तपाईंलाई", "तपाईँलाई"),
+    ),
+}
+# Devanagari letters, signs and joiners, without the danda. Python's \w would cut words at
+# vowel signs.
+_DEVANAGARI_WORD = re.compile("[\u0900-\u0963\u0966-\u096f\u0971-\u097f\u200c\u200d]+")
 # A smaller share of the script's characters is a quoted word, not the language of the text.
 _MIN_DISTINCTIVE_SHARE = 0.02
 # langid score lead over the script's default that a candidate needs. Fixed on calibration
@@ -723,8 +759,24 @@ def _load_langid():
     return langid
 
 
+def _detect_by_devanagari_words(text: str) -> Optional[str]:
+    """Return the language with strictly the most marked words, or None."""
+    words = _DEVANAGARI_WORD.findall(text)
+    counts = {
+        code: sum(1 for word in words if word in whole or (endings and word.endswith(endings)))
+        for code, (whole, endings) in _DEVANAGARI_MARKERS.items()
+    }
+    best, second = sorted(counts, key=counts.__getitem__, reverse=True)[:2]
+    return best if counts[best] > counts[second] else None
+
+
 def _detect_shared_script_language(text: str, default: str) -> str:
     """Choose among the languages that write in the default language's script."""
+    # Words decide before letters: a Hindi sentence may quote a Marathi name.
+    if default == "hi":
+        by_words = _detect_by_devanagari_words(text)
+        if by_words is not None:
+            return by_words
     size = sum(1 for ch in text if _script_of(ch) == default)
     for code, letters in _DISTINCTIVE_LETTERS[default]:
         if sum(1 for ch in text if ch in letters) >= size * _MIN_DISTINCTIVE_SHARE:
