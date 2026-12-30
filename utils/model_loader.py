@@ -261,15 +261,11 @@ def _model_load_kwargs(
 
 
 def _raise_load_failure(
-    e: Exception,
-    model_size: str,
-    repo_id: str,
-    device: str,
-    dtype: torch.dtype,
-    revision: Optional[str],
-    requested_device_option: str,
-    effective_device_option: str,
+    e: Exception, model_size: str, repo_id: str, device: str, dtype: torch.dtype, revision: Optional[str],
+    *, requested_device_label: str, effective_device_option: str, quantization: str,
 ) -> NoReturn:
+    # IMPORTANT: accept only the sanitized device label. A saved workflow can carry an
+    # arbitrary device string, and this context is shown to the user.
     # TG-004: Detect gated/auth errors and provide actionable guidance
     if _detect_auth_error(e):
         _raise_auth_error(repo_id)
@@ -408,7 +404,8 @@ def load_model(
             raise
 
         _raise_load_failure(
-            e, model_size, repo_id, device, dtype, revision, requested_device_option, effective_device_option
+            e, model_size, repo_id, device, dtype, revision, requested_device_label=requested_device_label,
+            effective_device_option=effective_device_option, quantization=quantization,
         )
 
 
