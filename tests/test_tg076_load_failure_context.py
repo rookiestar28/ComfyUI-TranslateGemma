@@ -17,6 +17,10 @@ from support.repository_modules import REPOSITORY_ROOT, load_model_loader
 
 SENTINEL = "synthetic-private-sentinel"
 RAW_DEVICE = "C:/synthetic-private-device"
+OLD_TRANSFORMERS_MESSAGE = (
+    "TranslateGemma (Gemma 3) requires a newer transformers build that provides "
+    "`AutoProcessor` and `AutoModelForImageTextToText` (recommended: transformers>=4.57)."
+)
 MODULE_NAMES = {"__file__", "__name__", "__doc__", "__package__", "__path__", "__spec__"}
 
 
@@ -60,7 +64,7 @@ class LoadFailureContextTests(unittest.TestCase):
         self.loader = load_model_loader(self)
         self.model = Mock()
         self.model.to.return_value = self.model
-        self.loader.AutoModelForImageTextToText.from_pretrained.return_value = self.model
+        transformers.AutoModelForImageTextToText.from_pretrained.return_value = self.model
         resolved = {
             "device": "cpu", "cache_key": "cpu:cpu", "effective": "default",
             "requested": RAW_DEVICE, "warning": None,
@@ -121,7 +125,13 @@ class LoadFailureContextTests(unittest.TestCase):
 
     def test_missing_transformers_api_reports_the_safe_context(self):
         self.loader.AutoProcessor = None
-        self.assert_safe_context(self.load_failure())
+        del sys.modules["transformers"].AutoProcessor
+        error = self.load_failure()
+        self.assertIsInstance(error, self.loader._SafeModelLoadError)
+        self.assertEqual(str(error), OLD_TRANSFORMERS_MESSAGE)
+        self.assertNotIn(SENTINEL, "".join(traceback.format_exception(error)))
+        self.assertIsNone(error.__cause__)
+        self.assertTrue(error.__suppress_context__ or error.__context__ is None)
         self.loader.ensure_model_downloaded.assert_not_called()
 
     def test_authentication_failure_keeps_its_guidance(self):

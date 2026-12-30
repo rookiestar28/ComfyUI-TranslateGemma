@@ -5,6 +5,8 @@ from typing import Callable, NoReturn, Optional
 
 import folder_paths
 
+from .hf_load_policy import _SafeModelLoadError
+
 
 def get_model_dir() -> str:
     """
@@ -322,7 +324,7 @@ def ensure_model_downloaded(
     try:
         os.makedirs(local_dir, exist_ok=True)
     except OSError:
-        raise RuntimeError(
+        raise _SafeModelLoadError(
             "Unable to create the configured model download destination. Configure a writable "
             "default LLM root in ComfyUI and retry. No alternate model root was selected."
         ) from None
@@ -357,7 +359,7 @@ def ensure_model_downloaded(
     is_complete_after, missing_after = _is_snapshot_complete(local_dir, debug=debug)
     if not is_complete_after:
         capped = missing_after[:5]
-        raise RuntimeError(
+        raise _SafeModelLoadError(
             f"Download completed but snapshot still incomplete. "
             f"Missing: {', '.join(capped)}. "
             "Try deleting the incomplete model cache folder and retrying."
@@ -501,7 +503,7 @@ def _raise_download_failure(repo_id: str, initial_missing: list[str], last_exc: 
 
     # Keep the legacy auth flow message (more explicit)
     if kind == "auth":
-        raise RuntimeError(
+        raise _SafeModelLoadError(
             f"Failed to download model '{repo_id}' - access denied.\n\n"
             "To resolve:\n"
             "1. Visit the model page on Hugging Face and accept the license terms\n"
@@ -535,7 +537,7 @@ def _raise_download_failure(repo_id: str, initial_missing: list[str], last_exc: 
             + ")."
         )
 
-    raise RuntimeError(
+    raise _SafeModelLoadError(
         f"Failed to download model '{repo_id}'.\n\n"
         f"[Cause]\n{kind} download failure ({type(last_exc).__name__})\n\n"
         f"[Hint]\n{hint}\n\n"

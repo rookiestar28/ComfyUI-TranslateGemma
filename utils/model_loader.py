@@ -184,7 +184,7 @@ def _reuse_or_release_cached_model(
 
 def _prepare_load_source(repo_id: str, cache_dir: str, revision: Optional[str]) -> tuple[str, bool]:
     if AutoProcessor is None or AutoModelForImageTextToText is None:
-        raise RuntimeError(
+        raise _SafeModelLoadError(
             "TranslateGemma (Gemma 3) requires a newer transformers build that provides "
             "`AutoProcessor` and `AutoModelForImageTextToText` (recommended: transformers>=4.57)."
         )

@@ -25,8 +25,8 @@ LOADER_MODULES = ("model_loader", "hf_load_policy", "model_storage", "device_pol
 REPO_ID = "google/translategemma-4b-it"
 # Snapshots use canonical AST expressions and UTF-8 rendered diagnostics with synthetic inputs.
 EXPORT_SIGNATURES = "f2e4c1154873ab5d7790ed69b6e4743797da5615bdc284233488218565a5b9ef"  # pragma: allowlist secret
-DIAGNOSTIC_EXPRESSIONS = "1bdf16c55861e76d373e8a53bc3592401c3e74a5239a6f5545c713d9c6721d91"  # pragma: allowlist secret
-DIAGNOSTIC_CASES = "133d19b0ca1a31c4c78447f240d9ffba7d5d4c0517c514d87a87e77d1b8e787e"  # pragma: allowlist secret
+DIAGNOSTIC_EXPRESSIONS = "5312b8897781db8571312f28d6263406915234361ac4d84f95e7297e6520a656"  # pragma: allowlist secret
+DIAGNOSTIC_CASES = "489c191b289aa42d215dd231790009d18e97013cc9e3b75bb182636306c42862"  # pragma: allowlist secret
 
 
 def read_module(root, name):
