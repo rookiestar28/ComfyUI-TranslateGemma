@@ -8,7 +8,13 @@ from .debug_utils import is_verbose_debug, log_runtime_capabilities_once, log_tr
 from .language_detect import detect_source_lang_code
 from .language_utils import get_language_code
 from .node_inputs import TranslationRequest
-from .prompt_builder import PromptMode, build_structured_messages, probe_tokenizer_capabilities, render_prompt
+from .prompt_builder import (
+    PLAIN_TURN_CLOSING,
+    PromptMode,
+    build_structured_messages,
+    probe_tokenizer_capabilities,
+    render_prompt,
+)
 from .template_guard import StructuredTruncationError, check_structured_generation_prompt
 from .truncation_compat import build_structured_inputs_with_truncation, tokenizer_truncation_side
 
@@ -192,7 +198,18 @@ def _plain_inputs(tokenizer, input_text, source_code, target_code, mode, request
             preview = prompt[:50] + "..." + prompt[-50:] if len(prompt) > 100 else prompt
             print(f"[TranslateGemma] Prompt preview: {preview}")
 
+    # A rendered chat template already starts with BOS; special tokens would add a second one.
+    bos = getattr(tokenizer, "bos_token", None)
+    special = {"add_special_tokens": False} if bos and prompt.startswith(bos) else {}
+
     if truncate_input:
+        # Right truncation would cut the open model turn, so its tokens are set aside here
+        # and written back over the end of the truncated ids.
+        closing_ids = []
+        if prompt.endswith(PLAIN_TURN_CLOSING):
+            closing_ids = list(tokenizer(PLAIN_TURN_CLOSING, add_special_tokens=False)["input_ids"])
+            # A smaller limit still keeps the closing part and one token before it.
+            max_input_tokens = max(int(max_input_tokens), len(closing_ids) + 1)
         old_truncation_side = getattr(tokenizer, "truncation_side", None)
         if old_truncation_side and old_truncation_side != "right" and debug:
             print(
@@ -205,6 +222,7 @@ def _plain_inputs(tokenizer, input_text, source_code, target_code, mode, request
                 return_tensors="pt",
                 truncation=True,
                 max_length=max_input_tokens,
+                **special,
             )
             actual_input_len = int(inputs["input_ids"].shape[1])
             raw_input_len = actual_input_len
@@ -216,10 +234,14 @@ def _plain_inputs(tokenizer, input_text, source_code, target_code, mode, request
                     return_tensors="pt",
                     truncation=True,
                     max_length=probe_max,
+                    **special,
                 )
                 raw_input_len = int(probe_result["input_ids"].shape[1])
+        if closing_ids and raw_input_len > actual_input_len:
+            row = inputs["input_ids"][0]
+            row[-len(closing_ids):] = closing_ids if isinstance(row, list) else row.new_tensor(closing_ids)
     else:
-        inputs = tokenizer(prompt, return_tensors="pt")
+        inputs = tokenizer(prompt, return_tensors="pt", **special)
         actual_input_len = int(inputs["input_ids"].shape[1])
         raw_input_len = actual_input_len
 

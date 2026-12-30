@@ -12,7 +12,7 @@ To view this native Node Help page, right-click a **TranslateGemma** node and ch
 - `device`: `default` follows ComfyUI's active device. `cpu` forces CPU. `gpu:N` selects the Nth host GPU option when ComfyUI exposes one. On Windows, ComfyUI exposes only the first GPU unless it is started with `--cuda-device all`.
 - `source_language`: Use `Auto Detect` for text. Image translation requires an explicit source language. Hindi, Marathi and Nepali share a script and Auto Detect often reads Marathi or Nepali as Hindi, so select those two explicitly.
 - `external_text`: Optional connected text input. When connected, it overrides `text`, even if the connected value is empty.
-- `prompt_mode`: `auto` tries the structured TranslateGemma chat template first and falls back to plain prompting. `structured` fails loudly if the template is unavailable. `plain` uses instruction text only.
+- `prompt_mode`: `auto` tries the structured TranslateGemma chat template first and falls back to plain prompting. `structured` fails loudly if the template is unavailable. `plain` sends the translation instruction as one Gemma user turn, without the official template.
 - `max_new_tokens`: Maximum output tokens. `0` enables automatic sizing.
 - `max_input_tokens`: Input token budget. `0` enables automatic sizing that reserves room for output.
 - `truncate_input`: Truncate long inputs to fit the selected input token budget.

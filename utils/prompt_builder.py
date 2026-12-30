@@ -227,6 +227,19 @@ def probe_tokenizer_capabilities(tokenizer, debug: bool = False) -> dict[str, bo
     return capabilities
 
 
+# The Gemma turn around a prompt that is not rendered by the chat template.
+PLAIN_TURN_OPENING = "<start_of_turn>user\n"
+PLAIN_TURN_CLOSING = "<end_of_turn>\n<start_of_turn>model\n"
+
+
+def _plain_turn(input_text: str, target_lang_code: str, source_lang_code: Optional[str]) -> str:
+    """Return the plain instruction as one user turn followed by an open model turn."""
+    # IMPORTANT: without the markers the model sees no open model turn; it often ends at once
+    # or writes unrelated text. Do not send the bare instruction.
+    instruction = build_plain_prompt(input_text, target_lang_code, source_lang_code)
+    return f"{PLAIN_TURN_OPENING}{instruction}{PLAIN_TURN_CLOSING}"
+
+
 def render_prompt(
     tokenizer,
     input_text: str,
@@ -262,7 +275,7 @@ def render_prompt(
     
     if mode == PromptMode.PLAIN:
         # Force plain mode - bypass chat template entirely
-        prompt = build_plain_prompt(input_text, target_lang_code, source_lang_code)
+        prompt = _plain_turn(input_text, target_lang_code, source_lang_code)
         if debug:
             logger.info(f"[TranslateGemma] Using plain prompt, length={len(prompt)}")
         return prompt
@@ -278,7 +291,7 @@ def render_prompt(
             )
         if debug:
             logger.warning("[TranslateGemma] No chat_template, falling back to plain")
-        return build_plain_prompt(input_text, target_lang_code, source_lang_code)
+        return _plain_turn(input_text, target_lang_code, source_lang_code)
     
     # Try structured format first
     structured_msgs = build_structured_messages(input_text, target_lang_code, source_lang_code)
@@ -307,7 +320,7 @@ def render_prompt(
     if debug:
         logger.warning("[TranslateGemma] All chat template attempts failed, using plain")
     
-    return build_plain_prompt(input_text, target_lang_code, source_lang_code)
+    return _plain_turn(input_text, target_lang_code, source_lang_code)
 
 
 def render_auto(

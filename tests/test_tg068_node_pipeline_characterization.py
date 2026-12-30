@@ -156,7 +156,7 @@ class NodePipelineTests(unittest.TestCase):
         self.assertEqual(self.processor.calls, [])
         _, truncate, maximum, side = self.processor.tokenizer.plain_calls[0]
         self.assertEqual((truncate, maximum, side), (True, 3071, "right"))
-        self.assertEqual(self.model.calls[0]["max_new_tokens"], 505)
+        self.assertEqual(self.model.calls[0]["max_new_tokens"], 574)
 
     def test_short_input_generation_limit_applies_heuristic_cap(self):
         self.model.script(("capped", EOS))
