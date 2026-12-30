@@ -556,12 +556,13 @@ The `quantization` input allows you to load the model in lower precision using [
 
 - Install `bitsandbytes>=0.49.2` into the Python environment already used by ComfyUI: `python -m pip install -r requirements-quantization.txt`.
 - Use the PyTorch and accelerator build supplied by ComfyUI. The optional install does not replace ComfyUI's PyTorch.
-- Upstream BitsAndBytes requires Python 3.10+ and PyTorch 2.4+; this project declares its separately tested Python range in `pyproject.toml`.
+- Upstream BitsAndBytes requires Python 3.10+. Its PyTorch minimum depends on the BitsAndBytes version: 0.49.2 declares PyTorch 2.3 or newer, and 0.51.0 declares 2.6 or newer. This project declares its separately tested Python range in `pyproject.toml`.
+- A host on CUDA 13.2 or newer needs a BitsAndBytes release that ships that build, such as 0.51.0. The documented minimum, 0.49.2, stops at CUDA 13.0.
 - Official installation and platform tables: <https://huggingface.co/docs/bitsandbytes/installation>.
 
 `bitsandbytes` is intentionally absent from base `requirements.txt`. Base installs and `quantization=none` do not import or require it.
 
-Official upstream packages currently describe NVIDIA CUDA, AMD ROCm, Intel XPU, Intel HPU/Gaudi, CPU, and Apple Silicon/MPS paths. That upstream availability is not the same as project support. This release keeps TranslateGemma's BnB integration on the existing **CUDA-only, best-effort** path. ROCm, XPU, HPU, CPU, and MPS model loading remain deferred until this project has device-map, load, and inference evidence for each backend. Official Windows x86-64 wheels include CUDA 13.0 builds, but this repository's package-only check does not prove a real TranslateGemma GPU run.
+Official upstream packages currently describe NVIDIA CUDA, AMD ROCm, Intel XPU, Intel HPU/Gaudi, CPU, and Apple Silicon/MPS paths. That upstream availability is not the same as project support. This release keeps TranslateGemma's BnB integration on the existing **CUDA-only, best-effort** path. ROCm, XPU, HPU, CPU, and MPS model loading remain deferred until this project has device-map, load, and inference evidence for each backend. Official Windows x86-64 wheels include CUDA 13.0 builds, and 0.51.0 adds 13.2 and newer, but this repository's package-only check does not prove a real TranslateGemma GPU run.
 
 ### Troubleshooting
 

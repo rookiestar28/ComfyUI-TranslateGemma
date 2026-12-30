@@ -40,7 +40,7 @@ class TransformersMatrixContractTests(unittest.TestCase):
         self.assertEqual(self.orchestrator.PYTHON_VERSIONS, ("3.12", "3.13", "3.14"))
         self.assertEqual(
             self.orchestrator.TRANSFORMERS_VERSIONS,
-            ("4.57.3", "5.0.0", "5.26.0"),
+            ("4.57.3", "5.0.0", "5.27.1"),
         )
         self.assertEqual(self.orchestrator.TORCH_VERSION, "2.10.0")
         self.assertEqual(len(rows), 9)
@@ -277,7 +277,7 @@ class TransformersMatrixContractTests(unittest.TestCase):
         self.assertNotIn(str(REPO_ROOT), table)
         self.assertNotIn(str(REPO_ROOT), serialized)
         self.assertIn("py312-tf4.57.3", table)
-        self.assertIn("py314-tf5.26.0", table)
+        self.assertIn("py314-tf5.27.1", table)
         self.assertIn("langid_import=PASS", table)
 
     def test_worker_imports_real_loader_with_package_context_and_restores_host_stub(self):

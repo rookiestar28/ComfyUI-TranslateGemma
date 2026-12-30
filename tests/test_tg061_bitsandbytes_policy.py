@@ -2,8 +2,10 @@ import ast
 import importlib.util
 import pathlib
 import sys
+import tempfile
 import types
 import unittest
+import zipfile
 
 from support.repository_modules import load_model_loader
 
@@ -186,6 +188,7 @@ class BitsAndBytesPolicyTests(unittest.TestCase):
         self.assertNotIn("extractall", source)
         self.assertNotIn("import_module", source)
         self.assertIn("0.49.2", source)
+        self.assertIn("0.51.0", source)
 
         spec = importlib.util.spec_from_file_location("tg_bnb_wheel_verifier", verifier)
         self.assertIsNotNone(spec)
@@ -196,6 +199,50 @@ class BitsAndBytesPolicyTests(unittest.TestCase):
             with self.subTest(unsafe_name=unsafe_name):
                 with self.assertRaises(ValueError):
                     module._validate_member_names([unsafe_name])
+
+    def test_wheel_verifier_accepts_only_the_two_listed_versions(self):
+        verifier = ROOT / "scripts" / "verify_bitsandbytes_wheel.py"
+        spec = importlib.util.spec_from_file_location("tg_bnb_wheel_table", verifier)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.assertEqual(sorted(module.EXPECTED_WHEELS), ["0.49.2", "0.51.0"])
+        scratch = ROOT / ".tmp"
+        scratch.mkdir(exist_ok=True)
+
+        def wheel(directory, version, *, metadata_version=None, extra=None):
+            path = pathlib.Path(directory) / f"bitsandbytes-{version}-py3-none-win_amd64.whl"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr(
+                    f"bitsandbytes-{version}.dist-info/METADATA",
+                    "Metadata-Version: 2.1\nName: bitsandbytes\n"
+                    f"Version: {metadata_version or version}\nRequires-Python: >=3.10\n"
+                    "Requires-Dist: torch<3,>=2.6\nRequires-Dist: numpy>=1.17\n",
+                )
+                archive.writestr("bitsandbytes/__init__.py", "")
+                archive.writestr("bitsandbytes/libbitsandbytes_cuda130.dll", b"synthetic")
+                if extra:
+                    archive.writestr(extra, "")
+
+        for version in ("0.49.2", "0.51.0"):
+            with self.subTest(accepted=version), tempfile.TemporaryDirectory(dir=scratch) as directory:
+                wheel(directory, version)
+                result = module.verify(pathlib.Path(directory))
+                self.assertEqual(result["version"], version)
+                self.assertEqual(result["requires_torch"], ["torch<3,>=2.6"])
+                self.assertEqual(result["cuda_builds"], ["130"])
+
+        rejected = {
+            "another version": [("0.50.0", {})],
+            "a second wheel": [("0.49.2", {}), ("0.51.0", {})],
+            "metadata of another version": [("0.51.0", {"metadata_version": "0.49.2"})],
+            "an unsafe member path": [("0.51.0", {"extra": "../escape"})],
+        }
+        for label, wheels in rejected.items():
+            with self.subTest(rejected=label), tempfile.TemporaryDirectory(dir=scratch) as directory:
+                for version, options in wheels:
+                    wheel(directory, version, **options)
+                with self.assertRaises(ValueError):
+                    module.verify(pathlib.Path(directory))
 
 
 if __name__ == "__main__":
