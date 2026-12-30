@@ -6,13 +6,6 @@ from functools import wraps
 from typing import Callable, NoReturn, Optional, ParamSpec, TypeVar
 
 import torch
-from transformers import AutoTokenizer
-
-try:
-    from transformers import AutoProcessor, AutoModelForImageTextToText
-except Exception:  # pragma: no cover
-    AutoProcessor = None
-    AutoModelForImageTextToText = None
 
 from .device_policy import (
     DEVICE_OPTION_CPU,
@@ -34,6 +27,7 @@ from .device_policy import (
 from .hf_load_policy import (
     _SafeModelLoadError,
     _detect_auth_error,
+    _import_auto_classes,
     _is_remote_code_allowed,
     _is_unsafe_weights_allowed,
     _load_pretrained_with_security_policy,
@@ -65,6 +59,9 @@ MODEL_REPOS = {
 
 # TG-029: Thread-safety lock for cache operations
 _MODEL_CACHE_LOCK = threading.RLock()
+
+# Unset until the first model load; a class installed by a caller is kept.
+AutoProcessor = AutoModelForImageTextToText = None
 
 _P = ParamSpec("_P")
 _R = TypeVar("_R")
@@ -183,6 +180,11 @@ def _reuse_or_release_cached_model(
 
 
 def _prepare_load_source(repo_id: str, cache_dir: str, revision: Optional[str]) -> tuple[str, bool]:
+    global AutoProcessor, AutoModelForImageTextToText
+    if AutoProcessor is None or AutoModelForImageTextToText is None:
+        processor_class, model_class = _import_auto_classes()
+        AutoProcessor = processor_class if AutoProcessor is None else AutoProcessor
+        AutoModelForImageTextToText = model_class if AutoModelForImageTextToText is None else AutoModelForImageTextToText
     if AutoProcessor is None or AutoModelForImageTextToText is None:
         raise _SafeModelLoadError(
             "TranslateGemma (Gemma 3) requires a newer transformers build that provides "

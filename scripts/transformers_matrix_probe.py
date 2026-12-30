@@ -320,8 +320,7 @@ def _probe_project_model_loader(context: dict[str, Any]) -> None:
             spec.submodule_search_locations = [str(path)]
             sys.modules[name] = importlib.util.module_from_spec(spec)
         module = import_module(f"{package}.utils.model_loader")
-        assert module.AutoProcessor is not None
-        assert module.AutoModelForImageTextToText is not None
+        assert all(module._import_auto_classes())
         assert module._build_model_device_map("cpu", "cpu") is None
     finally:
         for name in tuple(sys.modules):

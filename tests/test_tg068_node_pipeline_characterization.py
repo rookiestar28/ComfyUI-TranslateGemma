@@ -82,7 +82,7 @@ class NodePipelineTests(unittest.TestCase):
     def test_imports_use_shared_fake_dependencies_and_release_package(self):
         self.assertIs(self.loader.torch, self.dependencies["torch"])
         self.assertIs(self.module.torch, self.dependencies["torch"])
-        self.assertIs(self.loader.AutoTokenizer, self.dependencies["transformers"].AutoTokenizer)
+        self.assertIsNone(self.loader.AutoProcessor)
         self.assertIs(self.module.serialized_model_access, self.loader.serialized_model_access)
         case = unittest.TestCase()
         importer = repository_importer(case)

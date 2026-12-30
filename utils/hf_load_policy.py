@@ -106,6 +106,17 @@ def _raise_safe_stage_failure(stage: str, error: Exception) -> NoReturn:
     ) from None
 
 
+def _import_auto_classes() -> tuple[Any, Any]:
+    """Return the two Auto classes, or (None, None) when transformers cannot provide them."""
+    # IMPORTANT: keep this import inside the function. ComfyUI no longer imports transformers at
+    # startup, so a module-level import slows every host start and can stop the node from registering.
+    try:
+        from transformers import AutoModelForImageTextToText, AutoProcessor
+    except Exception:
+        return None, None
+    return AutoProcessor, AutoModelForImageTextToText
+
+
 def _load_pretrained_with_security_policy(
     loader: Any,
     load_source: str,
