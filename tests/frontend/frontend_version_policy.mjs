@@ -1,3 +1,6 @@
+// Raise this only after a live Classic and Vue run on the new minor.
+const NEWEST_VERIFIED_MINOR = 62;
+
 function stableVersionParts(version) {
 	const match = typeof version === "string" && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(version);
 	if (!match) throw new Error("Expected a stable semantic ComfyUI frontend version.");
@@ -8,8 +11,10 @@ function stableVersionParts(version) {
 
 export function frontendVersionPolicy(version, { live = true } = {}) {
 	const [major, minor, patch] = stableVersionParts(version);
-	if (major !== 1 || minor > 61 || (live && (minor < 55 || (minor === 55 && patch < 18)))) {
-		throw new Error("Unsupported ComfyUI frontend version for the E2E harness.");
+	if (major !== 1 || minor > NEWEST_VERIFIED_MINOR || (live && (minor < 55 || (minor === 55 && patch < 18)))) {
+		throw new Error(
+			`Unsupported ComfyUI frontend version for the E2E harness. Supported live range: 1.55.18 through 1.${NEWEST_VERIFIED_MINOR}.x.`,
+		);
 	}
 	const atLeast = (boundaryMinor, boundaryPatch) =>
 		minor > boundaryMinor || (minor === boundaryMinor && patch >= boundaryPatch);

@@ -14,6 +14,8 @@ test("frontend strategies change at the supported host contract boundaries", () 
 		["1.61.0", "treeitem", "connection-suppressed", "widget-key-container"],
 		["1.61.1", "treeitem", "connection-suppressed", "resolved-label"],
 		["1.61.11", "treeitem", "connection-suppressed", "resolved-label"],
+		["1.62.3", "treeitem", "connection-suppressed", "resolved-label"],
+		["1.62.4", "treeitem", "connection-suppressed", "resolved-label"],
 	];
 	for (const [version, nodeLibrary, linkedWidget, vueNumericInput] of cases) {
 		assert.deepEqual(frontendVersionPolicy(version, { live: false }), {
@@ -26,10 +28,10 @@ test("live selection rejects malformed, prerelease, and out-of-band versions", (
 	for (const version of [undefined, "unknown", "1.60", "1.61.1-rc.1"]) {
 		assert.throws(() => frontendVersionPolicy(version), /stable semantic/);
 	}
-	for (const version of ["1.55.17", "1.62.0", "2.0.0"]) {
-		assert.throws(() => frontendVersionPolicy(version), /Unsupported/);
+	for (const version of ["1.55.17", "1.63.0", "2.0.0"]) {
+		assert.throws(() => frontendVersionPolicy(version), /Unsupported.*1\.55\.18 through 1\.62\.x/);
 	}
-	for (const version of ["1.55.18", "1.59.15", "1.61.11"]) {
+	for (const version of ["1.55.18", "1.59.15", "1.61.11", "1.62.4"]) {
 		assert.doesNotThrow(() => frontendVersionPolicy(version));
 	}
 });
