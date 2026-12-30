@@ -710,6 +710,9 @@ _MIN_DISTINCTIVE_SHARE = 0.02
 # langid score lead over the script's default that a candidate needs. Fixed on calibration
 # texts: wrong short-text answers reached 3.7, the weakest right sentence had 5.4.
 _SHARED_SCRIPT_MARGIN = 4.5
+# Marathi and Nepali are ranked for sentences only: a headline or label stays Hindi.
+_SENTENCE_END = (".", "?", "!", "\u0964", "\u0965")
+_CLOSERS = "\"'\u2019\u201d\u00bb)]}"
 
 
 def _script_of(ch: str) -> Optional[str]:
@@ -770,6 +773,10 @@ def _detect_by_devanagari_words(text: str) -> Optional[str]:
     return best if counts[best] > counts[second] else None
 
 
+def _ends_like_a_sentence(text: str) -> bool:
+    return text.rstrip().rstrip(_CLOSERS).rstrip().endswith(_SENTENCE_END)
+
+
 def _detect_shared_script_language(text: str, default: str) -> str:
     """Choose among the languages that write in the default language's script."""
     # Words decide before letters: a Hindi sentence may quote a Marathi name.
@@ -783,7 +790,7 @@ def _detect_shared_script_language(text: str, default: str) -> str:
             return code
 
     langid = _load_langid()
-    if langid is None:
+    if langid is None or (default == "hi" and not _ends_like_a_sentence(text)):
         return default
     try:
         # rank() and a local filter: set_languages() would change langid for every other user.
