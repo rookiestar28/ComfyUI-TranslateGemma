@@ -169,6 +169,35 @@ def _build_end_of_turn_stopping_criteria(tokenizer, prompt_len: int, min_gen: in
     )
 
 
+def host_interrupt_types() -> tuple[type[BaseException], ...]:
+    """Return the host's interrupt exception type, or nothing outside ComfyUI."""
+    try:
+        from comfy.model_management import InterruptProcessingException
+    except Exception:
+        return ()
+    return (InterruptProcessingException,)
+
+
+def _add_host_interrupt_stop(stopping_criteria: Any) -> Any:
+    """Ask the host after every token whether the user pressed Cancel."""
+    try:
+        from comfy.model_management import throw_exception_if_processing_interrupted
+        from transformers import StoppingCriteria, StoppingCriteriaList
+    except Exception:
+        return stopping_criteria
+
+    class _HostInterruptStop(StoppingCriteria):
+        def __call__(self, input_ids, scores, **kwargs):
+            # IMPORTANT: the host clears its flag when it raises, so whoever catches this
+            # must pass it on; a swallowed interrupt cannot be seen again.
+            throw_exception_if_processing_interrupted()
+            return False
+
+    criteria = StoppingCriteriaList() if stopping_criteria is None else stopping_criteria
+    criteria.append(_HostInterruptStop())
+    return criteria
+
+
 def model_input_device(model: Any) -> Any:
     try:
         return next(model.parameters()).device
@@ -296,6 +325,7 @@ def assemble_generation_kwargs(
                 stopping_criteria = eot_criteria
             else:
                 stopping_criteria.extend(eot_criteria)
+    stopping_criteria = _add_host_interrupt_stop(stopping_criteria)
     if stopping_criteria is not None:
         gen_kwargs["stopping_criteria"] = stopping_criteria
     return gen_kwargs, eos_ids, stopping_criteria

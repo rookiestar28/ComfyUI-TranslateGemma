@@ -9,7 +9,7 @@ from ..utils.chinese_convert import convert_chinese_variants, infer_chinese_vari
 from ..utils.chinese_postedit import postedit_traditional_chinese
 from ..utils.debug_utils import GenerationMeta, StopReason, is_verbose_debug, redact_path, redact_text
 from ..utils.generation import (
-    generate_translation, generation_limits, model_input_device, move_inputs, resolve_input_budget,
+    generate_translation, generation_limits, host_interrupt_types, model_input_device, move_inputs, resolve_input_budget,
 )
 from ..utils.image_inputs import (
     comfy_image_to_pil, image_inference_context, image_resize_mode, log_image_runtime,
@@ -46,15 +46,6 @@ def _get_model_cache_context(repo_id: str) -> str:
         # IMPORTANT: cache-path diagnostics must never replace the original
         # inference failure or disclose a malformed/private host path.
         return "unavailable"
-
-
-def _host_interrupt_types() -> tuple[type[BaseException], ...]:
-    """Return the host's interrupt exception type, or nothing outside ComfyUI."""
-    try:
-        from comfy.model_management import InterruptProcessingException
-    except Exception:
-        return ()
-    return (InterruptProcessingException,)
 
 
 class TranslateGemmaNode:
@@ -316,6 +307,9 @@ class TranslateGemmaNode:
                 request, input_text, prepared, translated_text, gen_meta,
                 retry_plain_on_empty=retry_plain_on_empty, eot_relaxed_retry=eot_relaxed_retry,
             )
+        except host_interrupt_types():
+            # A cancel between two tokens is not a failure: no eviction, no wrapping.
+            raise
         except Exception as e:
             # A failed inference may leave the model/device in an unknown state.
             # Evict even when keep_model_loaded=True so it cannot become a stale hit.
@@ -405,11 +399,9 @@ class TranslateGemmaNode:
         model, processor = load_model(model_size, quantization=request.quantization, device_override=device)
         t_load_s = time.time() - t_load_start
         tokenizer = getattr(processor, "tokenizer", processor)
-
         input_device = model_input_device(model)
         if debug:
             log_image_runtime(device, input_device, t_load_s, get_device)
-
         target_code = get_language_code(target_language)
         source_code = get_language_code(source_language)
         resize_mode = image_resize_mode(request)
@@ -493,6 +485,8 @@ class TranslateGemmaNode:
                 image_result, target_lang_code=target_code, debug=debug
             )
             return (image_result,)
+        except host_interrupt_types():
+            raise
         except Exception as e:
             # Keep error recovery inside the same lifecycle ownership interval.
             unload_current_model()
@@ -534,6 +528,8 @@ class TranslateGemmaNode:
                     retry_plain_on_empty=False,
                 )
                 continuation = result[0] if result else ""
+            except host_interrupt_types():
+                raise
             except Exception as e:
                 if debug:
                     print(f"[TranslateGemma] Auto-continue round {round_num} failed: {e}")
@@ -600,7 +596,7 @@ class TranslateGemmaNode:
         failed = 0
         last_error: Exception | None = None
         last_error_text = ""
-        interrupts = _host_interrupt_types()
+        interrupts = host_interrupt_types()
 
         for part in parts:
             # Check if this is a separator (blank lines)
@@ -622,12 +618,6 @@ class TranslateGemmaNode:
                 # Every later paragraph would fail the same way, or the user asked to stop.
                 raise
             except Exception as e:
-                # IMPORTANT: hosts older than 2026-04-22 derive the interrupt from Exception, so
-                # _translate_one wraps it like any inference failure. Without this check a stopped
-                # run counts as one failed paragraph and goes on. Newer hosts derive it from
-                # BaseException, which never reaches this handler.
-                if isinstance(e.__cause__, interrupts):
-                    raise e.__cause__ from None
                 if debug:
                     print(f"[TranslateGemma] Segmented segment {segment_index} failed: {e}")
                 last_error = e
