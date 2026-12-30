@@ -14,6 +14,40 @@ A ComfyUI integration for TranslateGemma — Google's open source translation mo
 
 <details>
 
+<summary><strong>More complete translations for images and long text</strong></summary>
+
+- Image batches are translated frame by frame, with one result per frame.
+- `auto-continue` translates the paragraphs the model left out, instead of repeating text or adding its own instruction to the output.
+- `segmented` keeps the original text of a paragraph that fails, so error messages no longer end up in the translation.
+- `prompt_mode=plain`, also used as the last retry in `auto` mode, now opens a proper model turn. It often returned nothing before.
+- Auto Detect separates languages that share a script more reliably, such as Russian and Ukrainian, or Arabic and Persian.
+- Added an optional extract-only instruction for reading text from images (off by default).
+
+</details>
+
+<details>
+
+<summary><strong>Working Cancel, faster startup, and clearer errors</strong></summary>
+
+- Cancel in ComfyUI now stops a running translation right away.
+- Faster startup on current ComfyUI versions: Transformers is imported on the first model load, not at startup.
+- A failed model download now shows the likely cause and what to do, such as missing access, a network problem, or a full disk.
+- Model load errors show the model and device settings again, without exposing raw exception text.
+
+</details>
+
+<details>
+
+<summary><strong>Current host and dependency versions verified</strong></summary>
+
+- Checked Node Help, labels, and workflow restore in Classic and Vue Nodes with ComfyUI Frontend 1.62.
+- Verified Transformers 5.27 on Python 3.12 to 3.14, and the BitsAndBytes 0.51 package alongside 0.49.2.
+- Checked text, image, and quantized translation with the real 4B model, and basic translation with 12B.
+
+</details>
+
+<details>
+
 <summary><strong>Python 3.14 and current ComfyUI hosts supported</strong></summary>
 
 - Added Python 3.14 support. The supported range is now Python 3.12 to 3.14.
@@ -114,7 +148,7 @@ A ComfyUI integration for TranslateGemma — Google's open source translation mo
 - Model size selection: 4B / 12B / 27B
 - First-run auto download via Hugging Face (requires accepting Gemma terms)
 - Flexible inputs: built-in text box + external string input
-- Optional image input: translate text found in images (multimodal)
+- Optional image input: translate text found in images (multimodal), including image batches
 - Host-aligned device override: `default`, `cpu`, or `gpu:N` when available
 - Optional BitsAndBytes quantization as a separate install path
 - Chinese conversion-only mode: Simplified↔Traditional conversion via OpenCC without loading the model
@@ -203,6 +237,7 @@ Things to try:
 Notes:
 
 - Community mirrors are not official; availability and correctness are not guaranteed.
+- When a download fails, the node's error names the likely cause (access, network, or disk) and what to try next.
 - If you see `401/403/gated/forbidden`, you likely need to accept the license and/or set `HF_TOKEN`.
 
 ## Model Storage Location
@@ -300,7 +335,7 @@ All established controls are visible when the node is created in Classic or Vue 
 |------|------|-------------|
 | `text` | STRING | Built-in text input (multiline). Ignored when `external_text` is connected. Empty/whitespace returns empty output. |
 | `external_text` | STRING | When connected, **overrides** `text` (even if empty). Intended for chaining from other nodes. |
-| `image` | IMAGE | If connected, uses multimodal path to translate text from the image. Requires explicit `source_language` (Auto Detect is not supported for images). |
+| `image` | IMAGE | If connected, uses multimodal path to translate text from the image. Requires explicit `source_language` (Auto Detect is not supported for images). A batch is translated frame by frame. |
 | `image_enhance` | BOOLEAN | Mild contrast/sharpening to help small text visibility; may introduce artifacts (default: `false`). |
 | `image_resize_mode` | COMBO | `letterbox` (preserve aspect ratio, recommended) / `processor` (official resize, may stretch) / `stretch` (force 896×896, may distort). Default: `letterbox`. |
 | `image_two_pass` | BOOLEAN | Extract text from image first, then translate extracted text (more accurate, slower). Default: `true`. |
@@ -317,14 +352,14 @@ All established controls are visible when the node is created in Classic or Vue 
 | `debug` | BOOLEAN | Enable debug logging. Sensitive data is redacted by default. `TRANSLATEGEMMA_VERBOSE_DEBUG=1` enables local troubleshooting details that may include text or full paths. Default: `false`. |
 | `chinese_conversion_only` | BOOLEAN | OpenCC conversion only (Simplified↔Traditional) without loading the model. Text-only; image not supported. Default: `false`. |
 | `chinese_conversion_direction` | COMBO | `auto_flip` (detect and flip variant) / `to_traditional` (force s→t) / `to_simplified` (force t→s). Default: `auto_flip`. |
-| `long_text_strategy` | COMBO | `disable` (default single-call) / `auto-continue` (continue if model stops early) / `segmented` (paragraph-by-paragraph). Default: `disable`. |
-| `quantization` | COMBO | Best-effort VRAM reduction via bitsandbytes. `none` (default) / `bnb-8bit` (~50% VRAM reduction) / `bnb-4bit` (~75% VRAM reduction). `none` does not require bitsandbytes; BnB modes require CUDA + optional bitsandbytes install. |
+| `long_text_strategy` | COMBO | `disable` (default single-call) / `auto-continue` (translate the paragraphs still missing if the model stops early) / `segmented` (paragraph-by-paragraph). Default: `disable`. |
+| `quantization` | COMBO | Best-effort VRAM reduction via bitsandbytes. `none` (default) / `bnb-8bit` (up to ~50% less VRAM) / `bnb-4bit` (up to ~75% less VRAM). `none` does not require bitsandbytes; BnB modes require CUDA + optional bitsandbytes install. |
 
 ### Outputs
 
 | Name | Type | Description |
 |------|------|-------------|
-| `translated_text` | STRING | Translated text |
+| `translated_text` | STRING | Translated text; one string per frame for an image batch |
 
 ## Example Workflows
 
@@ -346,11 +381,15 @@ TranslateGemma's official chat template requires an explicit `source_lang_code`.
 When `source_language=Auto Detect`, this node performs a best-effort local detection for text inputs.
 If you see wrong-language behavior, pick the `source_language` explicitly.
 
+For scripts used by several languages, it also tells Russian, Ukrainian, Bulgarian and Serbian apart, and Arabic, Persian and Urdu. Very short text can still be ambiguous.
+
 Hindi, Marathi and Nepali share the Devanagari script. Auto Detect recognizes Marathi and Nepali only by their common words and word endings; other Devanagari text, such as many headlines and labels, is read as Hindi. For Marathi or Nepali input it is best to select `source_language` explicitly.
 
 ### Image Translation Requires Source Language
 
 For images, `source_language=Auto Detect` is not supported (no OCR pre-pass). Select the correct `source_language`.
+
+An image without text does not give an empty result: the model usually describes the image or says that it contains no text.
 
 ### Image Batches
 
@@ -459,6 +498,7 @@ For long texts, the model may stop early (emitting `<end_of_turn>`) before compl
 - Splits input by blank lines (preserves original separators).
 - Translates each paragraph in a separate model call.
 - Reassembles with original blank lines preserved.
+- If single paragraphs fail, they keep their original text and the console shows a warning with the count. If every paragraph fails, the node reports the error.
 - Trade-off: slower (N model calls for N paragraphs), but handles very long documents and preserves paragraph structure.
 
 **When to use:**
@@ -525,7 +565,7 @@ Set these for the ComfyUI process and restart ComfyUI. Numeric values outside th
 | `TRANSLATEGEMMA_REPEAT_GUARD_WINDOW` | `12` | 4–64 | Stops generation when this many identical tokens repeat in a row. |
 | `TRANSLATEGEMMA_REPEAT_GUARD_MIN_GEN` | `32` | 8–256 | Minimum generated tokens before the repeat guard can stop generation. |
 
-Other variables are documented in their sections: download attempts, image enhancement, Traditional Chinese post-edit, strict language codes, BitsAndBytes, remote code, unsafe weights, revision pinning, and verbose debug.
+Other variables are documented in their sections: download attempts, image enhancement, image text extraction, Traditional Chinese post-edit, strict language codes, BitsAndBytes, remote code, unsafe weights, revision pinning, and verbose debug.
 
 ## Performance Tips
 
@@ -534,7 +574,8 @@ Other variables are documented in their sections: download attempts, image enhan
 - Shared model load, inference, switch, and unload operations are serialized to prevent concurrent cache mutation; simultaneous runs may wait for the current model owner.
 - A failed inference evicts the cached model so the next run cannot reuse an uncertain model state.
 - Use the 4B model if you are unsure about hardware limits.
-- First run is slower due to download and weight initialization.
+- First run is slower due to download, the Transformers import, and weight initialization.
+- Cancel in ComfyUI stops a running translation at the next generated token and leaves the loaded model usable. A model download or load cannot be cancelled; the node stops once it is done.
 
 ## VRAM Notes (Native Models)
 
@@ -554,8 +595,10 @@ The `quantization` input allows you to load the model in lower precision using [
 | Mode | VRAM Reduction | Quality | Notes |
 |------|----------------|---------|-------|
 | `none` (default) | — | Best | Full precision (BF16/FP16) |
-| `bnb-8bit` | ~50% | Good | 8-bit quantization |
-| `bnb-4bit` | ~75% | Acceptable | 4-bit NF4 quantization |
+| `bnb-8bit` | up to ~50% | Good | 8-bit quantization |
+| `bnb-4bit` | up to ~75% | Acceptable | 4-bit NF4 quantization |
+
+The percentages describe the model weights; the saving in total GPU memory is smaller. In one check with the 4B model (Windows, CUDA, bitsandbytes 0.49.2), the node used about 8.2 GB of GPU memory with `none`, 5.2 GB with `bnb-8bit`, and 3.3 GB with `bnb-4bit`.
 
 ### Requirements and support boundary
 
@@ -567,7 +610,7 @@ The `quantization` input allows you to load the model in lower precision using [
 
 `bitsandbytes` is intentionally absent from base `requirements.txt`. Base installs and `quantization=none` do not import or require it.
 
-Official upstream packages currently describe NVIDIA CUDA, AMD ROCm, Intel XPU, Intel HPU/Gaudi, CPU, and Apple Silicon/MPS paths. That upstream availability is not the same as project support. This release keeps TranslateGemma's BnB integration on the existing **CUDA-only, best-effort** path. ROCm, XPU, HPU, CPU, and MPS model loading remain deferred until this project has device-map, load, and inference evidence for each backend. Official Windows x86-64 wheels include CUDA 13.0 builds, and 0.51.0 adds 13.2 and newer, but this repository's package-only check does not prove a real TranslateGemma GPU run.
+Official upstream packages currently describe NVIDIA CUDA, AMD ROCm, Intel XPU, Intel HPU/Gaudi, CPU, and Apple Silicon/MPS paths. That upstream availability is not the same as project support. This release keeps TranslateGemma's BnB integration on the existing **CUDA-only, best-effort** path. ROCm, XPU, HPU, CPU, and MPS model loading remain deferred until this project has device-map, load, and inference evidence for each backend. Official Windows x86-64 wheels include CUDA 13.0 builds, and 0.51.0 adds 13.2 and newer, but this repository checks those wheels as packages only. Real quantized runs so far cover the 4B model with 0.49.2 on one Windows CUDA system.
 
 ### Troubleshooting
 
@@ -601,7 +644,7 @@ Official upstream packages currently describe NVIDIA CUDA, AMD ROCm, Intel XPU, 
 
 - Quantization is **best-effort**: TranslateGemma official docs do not explicitly promise bitsandbytes support
 - Translation quality may degrade slightly with quantization
-- Project support is deliberately narrower than upstream: only the CUDA path is currently enabled, and it remains best-effort without a real gated-model GPU acceptance lane.
+- Project support is deliberately narrower than upstream: only the CUDA path is currently enabled, and it remains best-effort. Real-model checks so far cover the 4B model on one Windows CUDA system.
 - ROCm, XPU, HPU, CPU, and MPS/Apple integration is deferred rather than implied by upstream wheel availability.
 
 ## Security / Reproducibility Notes

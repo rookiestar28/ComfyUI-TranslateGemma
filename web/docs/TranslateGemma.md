@@ -23,7 +23,7 @@ To view this native Node Help page, right-click a **TranslateGemma** node and ch
 
 ## Image Translation
 
-Connect an image and set `source_language` explicitly. Auto Detect is text-only because the official TranslateGemma image template requires a source language code.
+Connect an image and set `source_language` explicitly. Auto Detect is text-only because the official TranslateGemma image template requires a source language code. An image without text does not give an empty result: the model usually describes the image or says that it contains no text.
 
 Useful image options:
 
@@ -52,9 +52,13 @@ This mode is text-only: a connected image returns an error. `auto_flip` returns 
 
 - `disable`: single model call.
 - `auto-continue`: if the model stops early on long text, translate the whole paragraphs that are still missing. It needs blank lines between paragraphs and does not complete a paragraph that stopped in its middle.
-- `segmented`: translate paragraph-by-paragraph and preserve blank-line separators.
+- `segmented`: translate paragraph-by-paragraph and preserve blank-line separators. If single paragraphs fail, they keep their original text and the console shows a warning.
 
 These strategies apply to text input only.
+
+## Cancel
+
+Cancel in ComfyUI stops a running translation at the next generated token. A model download or load cannot be cancelled; the node stops once it is done.
 
 ## Optional Quantization
 
