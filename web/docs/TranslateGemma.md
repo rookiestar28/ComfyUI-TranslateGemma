@@ -30,6 +30,7 @@ Useful image options:
 - `image_resize_mode`: `letterbox` preserves aspect ratio and is recommended. `processor` uses the processor default. `stretch` forces the target size.
 - `image_enhance`: applies mild contrast/sharpening after resize.
 - `image_two_pass`: first extracts text in the source language, then translates that extracted text to the target language.
+- `TRANSLATEGEMMA_IMAGE_EXTRACT_INSTRUCTION=1` adds an extract-only instruction to image passes whose target language is the source language (the first pass of two-pass translation, and same-language requests). It is off by default; `0` also turns it off.
 
 An image batch is translated frame by frame and gives one string per frame, in order. Each frame is a full model run, so select the frames you need from a long video batch before this node. With `keep_model_loaded` off the model is loaded again for every frame, so leave it on for batches.
 

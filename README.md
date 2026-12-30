@@ -364,6 +364,8 @@ For image translation, the node supports multiple preprocessing modes via `image
 
 If small text is missed, try enabling `image_enhance=true` to apply mild pixel-only enhancement.
 
+`TRANSLATEGEMMA_IMAGE_EXTRACT_INSTRUCTION=1` adds an extract-only instruction to image passes whose target language is the source language (the first pass of two-pass translation, and same-language requests). It is off by default; `0` also turns it off.
+
 **Enhancement tuning (experimental)**:
 
 - `TRANSLATEGEMMA_IMAGE_ENHANCE_MODE`: `gentle` (default) or `legacy`

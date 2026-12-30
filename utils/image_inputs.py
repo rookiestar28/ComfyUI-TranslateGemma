@@ -1,3 +1,4 @@
+import os
 from contextlib import ExitStack
 from typing import Any, Callable
 
@@ -7,6 +8,17 @@ from .debug_utils import redact_path
 from .image_preprocess import cleanup_temp_image, preprocess_for_translategemma, save_preprocessed_image
 from .node_inputs import TranslationRequest
 from .runtime_constants import VISION_TARGET_SIZE
+
+
+# TG-043: an extract-only sentence for image passes whose target is their source language.
+# The default stays off unless the real-weight measurement meets the fixed limits.
+_EXTRACT_SWITCH = "TRANSLATEGEMMA_IMAGE_EXTRACT_INSTRUCTION"
+_EXTRACT_DEFAULT_ON = False
+_EXTRACT_INSTRUCTION = (
+    "Copy the text exactly as it appears and keep its line breaks. "
+    "Do not translate, correct, complete or explain it. Output only the text."
+)
+_IMAGE_MARKER = "<start_of_image>"
 
 
 def comfy_image_to_pil(image: Any):
@@ -97,6 +109,42 @@ def _image_messages(source_code: str, target_code: str, **attachment: Any) -> li
     }]}]
 
 
+def _extract_instruction_enabled() -> bool:
+    return {"1": True, "0": False}.get(os.environ.get(_EXTRACT_SWITCH, "").strip(), _EXTRACT_DEFAULT_ON)
+
+
+def _prepare_extraction_inputs(
+    processor: Any, image: Any, source_code: str, truncation: dict[str, Any], debug: bool,
+) -> Any:
+    """Tokenize the official prompt with the extract-only sentence, or return None.
+
+    The template accepts one content item and ignores extra text on an image item, so the
+    rendered prompt is edited instead.
+    """
+    try:
+        prompt = processor.apply_chat_template(
+            _image_messages(source_code, source_code), tokenize=False, add_generation_prompt=True,
+        )
+        head, marker, tail = prompt.partition(_IMAGE_MARKER)
+        body = head.rstrip("\n")
+        if not marker or _IMAGE_MARKER in tail or body == head:
+            raise ValueError("unexpected image prompt layout")
+        addition = f" {_EXTRACT_INSTRUCTION}" if _EXTRACT_INSTRUCTION else ""
+        # IMPORTANT: the rendered template already starts with BOS; adding special tokens
+        # here would send it twice.
+        inputs = processor(
+            text=body + addition + head[len(body):] + marker + tail, images=[image],
+            add_special_tokens=False, return_tensors="pt", **truncation,
+        )
+    except Exception as error:
+        if debug:
+            print(f"[TranslateGemma] Extraction prompt unavailable ({type(error).__name__}); using the standard prompt")
+        return None
+    if debug:
+        print("[TranslateGemma] Image input mode: extract-prompt")
+    return inputs
+
+
 def prepare_image_inputs(
     processor: Any, preprocessed_image: Any, request: TranslationRequest,
     source_code: str, target_code_for_image: str, effective_max_input_tokens: int,
@@ -121,6 +169,14 @@ def prepare_image_inputs(
     if truncate_input:
         kwargs["truncation"] = True
         kwargs["max_length"] = int(effective_max_input_tokens)
+
+    if source_code == target_code_for_image and _extract_instruction_enabled():
+        truncation = {key: kwargs[key] for key in ("truncation", "max_length") if key in kwargs}
+        extracted = _prepare_extraction_inputs(
+            processor, preprocessed_image, source_code, truncation, debug,
+        )
+        if extracted is not None:
+            return extracted
 
     inputs = None
     used_image_path = None
