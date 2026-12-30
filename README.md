@@ -352,7 +352,7 @@ For images, `source_language=Auto Detect` is not supported (no OCR pre-pass). Se
 
 ### Image Batches
 
-An `IMAGE` batch is translated frame by frame, and the node returns one string per frame in frame order. Each frame is a full model run, so a long video batch takes a long time: select the frames you need before this node.
+An `IMAGE` batch is translated frame by frame, and the node returns one string per frame in frame order. Each frame is a full model run, so a long video batch takes a long time: select the frames you need before this node. With `keep_model_loaded` off the model is loaded again for every frame, so leave it on for batches.
 
 ### Image Preprocessing (896×896)
 
