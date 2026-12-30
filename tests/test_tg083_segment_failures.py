@@ -18,7 +18,14 @@ PARAGRAPH_SENTINEL = "synthetic-private-paragraph"
 
 
 class Interrupted(Exception):
-    """Stands in for the host's InterruptProcessingException."""
+    """The interrupt of older hosts."""
+
+
+class BaseInterrupted(BaseException):
+    """The interrupt of current hosts."""
+
+
+INTERRUPT_FORMS = (Interrupted, BaseInterrupted)
 
 
 class SegmentFailureTests(unittest.TestCase):
@@ -27,7 +34,6 @@ class SegmentFailureTests(unittest.TestCase):
         scratch.mkdir(exist_ok=True)
         root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=scratch)))
         dependencies = pipeline_dependencies(root, Mock(side_effect=AssertionError("unexpected model load")))
-        dependencies["comfy.model_management"].InterruptProcessingException = Interrupted
         self.enterContext(patch.dict(sys.modules, dependencies))
         self.enterContext(patch.dict(os.environ, {}, clear=True))
         load = repository_importer(self)
@@ -91,22 +97,34 @@ class SegmentFailureTests(unittest.TestCase):
         self.assertIs(raised.exception, failure)
         self.load_model.assert_called_once()
 
+    def host_interrupt(self, kind):
+        sys.modules["comfy.model_management"].InterruptProcessingException = kind
+
     def test_an_interrupt_is_passed_on(self):
-        self.load_model.side_effect = Interrupted()
-        with self.assertRaises(Interrupted):
-            self.translate("first\n\nsecond")
-        self.load_model.assert_called_once()
+        for kind in INTERRUPT_FORMS:
+            with self.subTest(base=kind.__bases__[0].__name__):
+                self.host_interrupt(kind)
+                self.load_model.reset_mock()
+                self.load_model.side_effect = kind()
+                with self.assertRaises(kind):
+                    self.translate("first\n\nsecond")
+                self.load_model.assert_called_once()
 
     def test_an_interrupt_during_generation_is_passed_on(self):
-        interrupt = Interrupted()
-        self.model.script(interrupt, ("unused", EOS))
-        with self.assertRaises(Interrupted) as raised:
-            self.translate("first\n\nsecond")
-        self.assertIs(raised.exception, interrupt)
-        self.assertEqual(len(self.model.calls), 1)
+        for kind in INTERRUPT_FORMS:
+            with self.subTest(base=kind.__bases__[0].__name__):
+                self.host_interrupt(kind)
+                interrupt = kind()
+                self.model.calls.clear()
+                # Raised from the generation hook so a BaseException form is raised too.
+                self.model.on_generate = Mock(side_effect=interrupt)
+                with self.assertRaises(kind) as raised:
+                    self.translate("first\n\nsecond")
+                self.assertIs(raised.exception, interrupt)
+                self.assertEqual(len(self.model.calls), 1)
 
     def test_a_host_without_the_interrupt_type_still_reports_failures(self):
-        del sys.modules["comfy.model_management"].InterruptProcessingException
+        self.assertFalse(hasattr(sys.modules["comfy.model_management"], "InterruptProcessingException"))
         self.model.script(("uno", EOS), RuntimeError(SENTINEL))
         self.assertEqual(self.translate("first\n\nsecond"), ["uno\n\nsecond"])
 

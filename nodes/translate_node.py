@@ -622,8 +622,10 @@ class TranslateGemmaNode:
                 # Every later paragraph would fail the same way, or the user asked to stop.
                 raise
             except Exception as e:
-                # IMPORTANT: _translate_one wraps every inference failure, an interrupt included;
-                # without this check a stopped run is counted as one failed paragraph and goes on.
+                # IMPORTANT: hosts older than 2026-04-22 derive the interrupt from Exception, so
+                # _translate_one wraps it like any inference failure. Without this check a stopped
+                # run counts as one failed paragraph and goes on. Newer hosts derive it from
+                # BaseException, which never reaches this handler.
                 if isinstance(e.__cause__, interrupts):
                     raise e.__cause__ from None
                 if debug:
