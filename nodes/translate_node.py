@@ -15,6 +15,7 @@ from ..utils.image_inputs import (
     comfy_image_to_pil, image_inference_context, image_resize_mode, log_image_runtime,
     prepare_image_inputs, preprocess_image,
 )
+from ..utils.hf_load_policy import _SafeModelLoadError
 from ..utils.language_detect import detect_source_lang_code
 from ..utils.language_utils import get_language_code, get_language_names
 from ..utils.long_text import continuation_prompt, find_overlap_length, split_paragraphs, trim_overlap
@@ -45,6 +46,15 @@ def _get_model_cache_context(repo_id: str) -> str:
         # IMPORTANT: cache-path diagnostics must never replace the original
         # inference failure or disclose a malformed/private host path.
         return "unavailable"
+
+
+def _host_interrupt_types() -> tuple[type[BaseException], ...]:
+    """Return the host's interrupt exception type, or nothing outside ComfyUI."""
+    try:
+        from comfy.model_management import InterruptProcessingException
+    except Exception:
+        return ()
+    return (InterruptProcessingException,)
 
 
 class TranslateGemmaNode:
@@ -580,13 +590,17 @@ class TranslateGemmaNode:
     def _segmented_translate(self, request: TranslationRequest, input_text: str) -> str:
         debug = request.debug
         parts = split_paragraphs(input_text)
+        total = sum(1 for part in parts if part.strip())
 
         if debug:
-            non_empty_parts = [p for p in parts if p.strip()]
-            print(f"[TranslateGemma] Long text strategy: segmented ({len(non_empty_parts)} paragraphs)")
+            print(f"[TranslateGemma] Long text strategy: segmented ({total} paragraphs)")
 
         translated_parts = []
         segment_index = 0
+        failed = 0
+        last_error: Exception | None = None
+        last_error_text = ""
+        interrupts = _host_interrupt_types()
 
         for part in parts:
             # Check if this is a separator (blank lines)
@@ -604,18 +618,37 @@ class TranslateGemmaNode:
                     derived_text_request(request, part, prompt_mode=request.prompt_mode)
                 )
                 translated = result[0] if result else part
+            except (_SafeModelLoadError, *interrupts):
+                # Every later paragraph would fail the same way, or the user asked to stop.
+                raise
             except Exception as e:
+                # IMPORTANT: _translate_one wraps every inference failure, an interrupt included;
+                # without this check a stopped run is counted as one failed paragraph and goes on.
+                if isinstance(e.__cause__, interrupts):
+                    raise e.__cause__ from None
                 if debug:
                     print(f"[TranslateGemma] Segmented segment {segment_index} failed: {e}")
-                translated = f"[Error translating segment: {e}]"
-
-            # Check for error in translation
-            if translated.startswith("[Error:"):
-                if debug:
-                    print(f"[TranslateGemma] Segmented segment {segment_index}: error, keeping original")
-                translated_parts.append(part)
+                last_error = e
             else:
-                translated_parts.append(translated)
+                if not translated.startswith("[Error:"):
+                    translated_parts.append(translated)
+                    continue
+                last_error_text = translated
+
+            # Error text must never enter the translation; keep the source paragraph.
+            failed += 1
+            translated_parts.append(part)
+
+        if total and failed == total:
+            if last_error is not None:
+                raise last_error
+            return last_error_text
+        if failed:
+            kind = type(last_error).__name__ if last_error is not None else "error result"
+            print(
+                f"[TranslateGemma] WARNING: {failed} of {total} segmented paragraphs failed "
+                f"and kept their original text ({kind})."
+            )
 
         return "".join(translated_parts)
 
