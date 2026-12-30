@@ -346,6 +346,8 @@ TranslateGemma's official chat template requires an explicit `source_lang_code`.
 When `source_language=Auto Detect`, this node performs a best-effort local detection for text inputs.
 If you see wrong-language behavior, pick the `source_language` explicitly.
 
+Hindi, Marathi and Nepali share the Devanagari script. Auto Detect recognizes Marathi and Nepali only by their common words and word endings; other Devanagari text, such as many headlines and labels, is read as Hindi. For Marathi or Nepali input it is best to select `source_language` explicitly.
+
 ### Image Translation Requires Source Language
 
 For images, `source_language=Auto Detect` is not supported (no OCR pre-pass). Select the correct `source_language`.

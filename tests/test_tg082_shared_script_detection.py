@@ -83,11 +83,10 @@ class SharedScriptDetectionTests(unittest.TestCase):
         self.assertEqual(self.detect(text), "ru")
         self.langid.set_languages.assert_not_called()
 
-    def test_every_shared_script_ranks_only_its_own_candidates(self):
+    def test_each_ranked_script_ranks_only_its_own_candidates(self):
         for text, default, candidate in (
             ("Това е текст.", "ru", "sr"),
             ("هذا نص عربي.", "ar", "fa"),
-            ("नेपाली पाठ।", "hi", "ne"),
         ):
             with self.subTest(candidate=candidate):
                 self.rank(**{"en": 900.0, candidate: 50.0, default: 0.0})
@@ -115,30 +114,25 @@ class SharedScriptDetectionTests(unittest.TestCase):
             with self.subTest(word=word):
                 self.assertNotIn(self.module._detect_by_devanagari_words(word), ("mr", "ne"))
 
-    def test_the_danda_ends_a_word_and_a_tie_is_left_to_ranking(self):
+    def test_the_danda_ends_a_word_and_a_tie_keeps_hindi(self):
         self.assertEqual(self.module._detect_by_devanagari_words("घर जान्छ।"), "ne")
         self.assertEqual(self.module._detect_by_devanagari_words("ते घर आहे॥"), "mr")
         self.assertIsNone(self.module._detect_by_devanagari_words("आहे है"))
         self.rank(hi=0.0, mr=50.0, ne=0.0)
-        self.assertEqual(self.detect("आहे है।"), "mr")
+        self.assertEqual(self.detect("आहे है।"), "hi")
 
-    def test_devanagari_is_ranked_only_for_text_that_ends_like_a_sentence(self):
-        self.rank(hi=0.0, mr=50.0, ne=0.0)
-        for label in ("राष्ट्रीय शिक्षा नीति लागू", "विश्व पर्यावरण दिवस समारोह:"):
-            with self.subTest(label=label):
-                self.assertEqual(self.detect(label), "hi")
+    def test_devanagari_is_never_ranked(self):
+        # A classifier lead turned Hindi headlines and instructions into Marathi or Nepali.
+        self.rank(hi=0.0, mr=500.0, ne=600.0)
+        for text in (
+            "राष्ट्रीय शिक्षा नीति लागू",
+            "अमान्य उपयोगकर्ता नाम अथवा पासवर्ड।",
+            "भुगतान सफलतापूर्वक संपन्न, हार्दिक धन्यवाद!",
+            "डोंगरावर बर्फ पडल्याने रस्ते।",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.detect(text), "hi")
         self.langid.rank.assert_not_called()
-        for end in (".", "?", "!", "\u0964", "\u0965", '\u0964"', ".) ", "?\u201d\n"):
-            with self.subTest(end=end):
-                self.assertEqual(self.detect("शाखा सोमवारपासून सुरू होईल" + end), "mr")
-
-    def test_a_sentence_without_hindi_words_needs_the_general_lead_too(self):
-        # A smaller lead turned Hindi interface sentences into Nepali; there is none.
-        text = "डोंगरावर बर्फ पडल्याने रस्ते।"
-        self.rank(hi=0.0, mr=self.margin() - 0.5, ne=-9.0)
-        self.assertEqual(self.detect(text), "hi")
-        self.rank(hi=0.0, mr=self.margin(), ne=-9.0)
-        self.assertEqual(self.detect(text), "mr")
 
     def test_a_ranking_error_or_an_incomplete_ranking_keeps_the_default(self):
         for failure in (Mock(side_effect=RuntimeError("synthetic")), Mock(return_value=[]),

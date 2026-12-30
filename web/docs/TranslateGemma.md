@@ -10,7 +10,7 @@ To view this native Node Help page, right-click a **TranslateGemma** node and ch
 - `target_language`: Translation target language.
 - `model_size`: `4B`, `12B`, or `27B`. Larger models can improve quality but need more memory.
 - `device`: `default` follows ComfyUI's active device. `cpu` forces CPU. `gpu:N` selects the Nth host GPU option when ComfyUI exposes one. On Windows, ComfyUI exposes only the first GPU unless it is started with `--cuda-device all`.
-- `source_language`: Use `Auto Detect` for text. Image translation requires an explicit source language.
+- `source_language`: Use `Auto Detect` for text. Image translation requires an explicit source language. Hindi, Marathi and Nepali share a script and Auto Detect often reads Marathi or Nepali as Hindi, so select those two explicitly.
 - `external_text`: Optional connected text input. When connected, it overrides `text`, even if the connected value is empty.
 - `prompt_mode`: `auto` tries the structured TranslateGemma chat template first and falls back to plain prompting. `structured` fails loudly if the template is unavailable. `plain` uses instruction text only.
 - `max_new_tokens`: Maximum output tokens. `0` enables automatic sizing.
